@@ -1,8 +1,14 @@
 package com.example
 
+import android.app.Activity
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,8 +52,13 @@ import com.example.data.firebase.TawfeerRepository
 import com.example.data.firebase.authStateFlow
 import com.example.data.firebase.attemptAutoSignIn
 import com.example.data.firebase.signOutUser
+import com.example.data.local.NotificationInboxStore
+import com.example.data.local.NotificationSettingsStore
 import com.example.data.model.FinancialTransaction
+import com.example.data.model.SharedJamiya
+import com.example.data.model.SharedJamiyaMember
 import com.example.data.prefs.TawfeerPreferences
+import com.example.notifications.TawfeerNotificationPublisher
 import com.example.domain.money.MoneyMath
 import com.example.security.configureAppCheck
 import com.example.ui.components.CoachMarksOverlay
@@ -62,12 +73,16 @@ import com.example.ui.screens.BudgetsGoalsScreen
 import com.example.ui.screens.DebtsJamiyaScreen
 import com.example.ui.screens.GoldZakatScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.NotificationCenterScreen
+import com.example.ui.screens.NotificationSourcesScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.ParserEngineScreen
 import com.example.ui.screens.QuickEntrySheet
+import com.example.ui.screens.ReceiptArchiveScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TransactionsScreen
+import com.example.ui.theme.TawfeerPaletteId
 import com.example.ui.theme.TawfeerTheme
 import com.example.ui.theme.ThemePreference
 import com.example.ui.viewmodel.TawfeerViewModel
@@ -88,12 +103,16 @@ private const val ROUTE_BUDGETS_GOALS = "budgets_goals"
 private const val ROUTE_DEBTS_JAMIYA = "debts_jamiya"
 private const val ROUTE_GOLD_ZAKAT = "gold_zakat"
 private const val ROUTE_PARSER_ENGINE = "parser_engine"
+private const val ROUTE_NOTIFICATIONS = "notifications"
+private const val ROUTE_NOTIFICATION_SOURCES = "notification_sources"
+private const val ROUTE_RECEIPT_ARCHIVE = "receipt_archive"
 
 class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
+        TawfeerNotificationPublisher.ensureChannels(this)
         enableEdgeToEdge()
 
         setContent {
@@ -102,6 +121,7 @@ class MainActivity : FragmentActivity() {
             val scope = rememberCoroutineScope()
 
             val themePreference by prefs.themePreference.collectAsStateWithLifecycle(ThemePreference.SYSTEM)
+            val brandPaletteId by prefs.paletteId.collectAsStateWithLifecycle(TawfeerPaletteId.BANKING_NAVY)
             val appLockEnabled by remember { prefs.appLockEnabled.map<Boolean, Boolean?> { it } }
                 .collectAsStateWithLifecycle(initialValue = null)
             val pinCode by prefs.pinCode.collectAsStateWithLifecycle(initialValue = "0000")
@@ -113,7 +133,7 @@ class MainActivity : FragmentActivity() {
 
             var isUnlocked by rememberSaveable { mutableStateOf(false) }
 
-            TawfeerTheme(themePreference = themePreference) {
+            TawfeerTheme(themePreference = themePreference, paletteId = brandPaletteId) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -194,6 +214,10 @@ private fun TawfeerAuthenticatedApp(
     val appContext = context.applicationContext
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val inboxStore = remember(appContext, user.uid) { NotificationInboxStore(appContext, user.uid) }
+    val notificationSettingsStore = remember(appContext, user.uid) {
+        NotificationSettingsStore(appContext, user.uid)
+    }
 
     val viewModel: TawfeerViewModel = viewModel(
         key = user.uid,
@@ -203,7 +227,9 @@ private fun TawfeerAuthenticatedApp(
                     repository = TawfeerRepository(appContext),
                     aiService = TawfeerAiService(),
                     prefs = prefs,
-                    currentUserId = user.uid
+                    currentUserId = user.uid,
+                    inboxStore = inboxStore,
+                    notificationSettings = notificationSettingsStore
                 )
             }
         }
@@ -227,6 +253,11 @@ private fun TawfeerAuthenticatedApp(
     val aiParseState by viewModel.aiParseState.collectAsStateWithLifecycle()
     val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
     val isCopilotStreaming by viewModel.isCopilotStreaming.collectAsStateWithLifecycle()
+    val notificationInbox by viewModel.notificationInbox.collectAsStateWithLifecycle()
+    val walletSources by viewModel.walletSources.collectAsStateWithLifecycle()
+    val notificationCaptureEnabled by viewModel.notificationCaptureEnabled.collectAsStateWithLifecycle()
+    val brandPaletteId by viewModel.paletteId.collectAsStateWithLifecycle()
+    val sharedJamiyasState by viewModel.sharedJamiyasState.collectAsStateWithLifecycle()
 
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -235,6 +266,18 @@ private fun TawfeerAuthenticatedApp(
     var showQuickEntry by rememberSaveable { mutableStateOf(false) }
     var editingTransaction by remember { mutableStateOf<FinancialTransaction?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val hostingActivity = context as? Activity
+
+    LaunchedEffect(Unit) {
+        if (hostingActivity?.intent?.getBooleanExtra(
+                TawfeerNotificationPublisher.EXTRA_OPEN_NOTIFICATIONS,
+                false
+            ) == true
+        ) {
+            navController.navigate(ROUTE_NOTIFICATIONS) { launchSingleTop = true }
+            hostingActivity.intent.removeExtra(TawfeerNotificationPublisher.EXTRA_OPEN_NOTIFICATIONS)
+        }
+    }
 
     LaunchedEffect(statusBanner) {
         val message = statusBanner
@@ -298,16 +341,22 @@ private fun TawfeerAuthenticatedApp(
                         accountsState = accountsState,
                         transactionsState = transactionsState,
                         budgetsState = budgetsState,
-                        pendingNotifications = pendingNotifications,
+                        notificationInbox = notificationInbox,
+                        notificationCaptureEnabled = notificationCaptureEnabled,
+                        walletSourcesCount = walletSources.size,
                         onChangeDisplayCurrency = viewModel::setDisplayCurrency,
-                        onConfirmNotification = viewModel::confirmDetectedNotification,
-                        onDismissNotification = viewModel::dismissDetectedNotification,
+                        onOpenNotifications = {
+                            navController.navigate(ROUTE_NOTIFICATIONS) { launchSingleTop = true }
+                        },
                         onOpenAiCopilot = { navController.navigate(ROUTE_AI_COPILOT) { launchSingleTop = true } },
                         onOpenAccounts = { navController.navigate(ROUTE_ACCOUNTS) { launchSingleTop = true } },
                         onOpenBudgetsGoals = { navController.navigate(ROUTE_BUDGETS_GOALS) { launchSingleTop = true } },
                         onOpenDebtsJamiya = { navController.navigate(ROUTE_DEBTS_JAMIYA) { launchSingleTop = true } },
                         onOpenGoldZakat = { navController.navigate(ROUTE_GOLD_ZAKAT) { launchSingleTop = true } },
                         onOpenParserEngine = { navController.navigate(ROUTE_PARSER_ENGINE) { launchSingleTop = true } },
+                        onOpenReceiptArchive = {
+                            navController.navigate(ROUTE_RECEIPT_ARCHIVE) { launchSingleTop = true }
+                        },
                         onOpenQuickAdd = { showQuickEntry = true },
                         onOpenTransactions = { navigateToTopTab(TawfeerTab.TRANSACTIONS) }
                     )
@@ -320,6 +369,9 @@ private fun TawfeerAuthenticatedApp(
                         transactionsState = transactionsState,
                         onShowMessage = { msg ->
                             scope.launch { snackbarHostState.showSnackbar(msg) }
+                        },
+                        onOpenReceiptArchive = {
+                            navController.navigate(ROUTE_RECEIPT_ARCHIVE) { launchSingleTop = true }
                         }
                     )
                 }
@@ -346,13 +398,24 @@ private fun TawfeerAuthenticatedApp(
                         userEmail = user.email,
                         userName = user.displayName,
                         themePreference = themePreference,
+                        paletteId = brandPaletteId,
                         appLockEnabled = appLockEnabled,
                         rates = rates,
+                        notificationCaptureEnabled = notificationCaptureEnabled,
+                        walletSourcesCount = walletSources.size,
                         onChangeTheme = viewModel::setThemePreference,
+                        onChangePalette = viewModel::setPaletteId,
                         onToggleAppLock = { enabled, pin ->
                             scope.launch { prefs.setAppLock(enabled, pin) }
                         },
                         onSaveRates = viewModel::updateExchangeRates,
+                        onToggleNotificationCapture = viewModel::setNotificationCaptureEnabled,
+                        onOpenNotificationSources = {
+                            navController.navigate(ROUTE_NOTIFICATION_SOURCES) { launchSingleTop = true }
+                        },
+                        onOpenNotifications = {
+                            navController.navigate(ROUTE_NOTIFICATIONS) { launchSingleTop = true }
+                        },
                         onOpenParserEngine = { navController.navigate(ROUTE_PARSER_ENGINE) { launchSingleTop = true } },
                         onReplayCoachMarks = {
                             viewModel.replayCoachMarks()
@@ -428,13 +491,54 @@ private fun TawfeerAuthenticatedApp(
                     DebtsJamiyaScreen(
                         debtsState = debtsState,
                         jamiyasState = jamiyasState,
+                        sharedJamiyasState = sharedJamiyasState,
+                        currentUserEmail = user.email.orEmpty(),
+                        currentUid = user.uid,
                         defaultCurrency = displayCurrency,
                         onAddDebt = viewModel::addDebt,
                         onPayDebt = viewModel::recordDebtPayment,
                         onDeleteDebt = viewModel::deleteDebt,
+                        onExportDebtStatement = { personName, debts ->
+                            viewModel.exportDebtStatement(
+                                context = context,
+                                personName = personName,
+                                debts = debts,
+                                displayCurrency = displayCurrency
+                            ) { result ->
+                                result.onFailure {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            "تعذر تصدير كشف الحساب: ${it.localizedMessage}"
+                                        )
+                                    }
+                                }
+                            }
+                        },
                         onAddJamiya = viewModel::addJamiya,
                         onAdvanceJamiya = viewModel::advanceJamiyaMonth,
                         onDeleteJamiya = viewModel::deleteJamiya,
+                        onCreateSharedJamiya = viewModel::createSharedJamiya,
+                        onAddSharedMember = viewModel::addSharedJamiyaMember,
+                        onRemoveSharedMember = viewModel::removeSharedJamiyaMember,
+                        onMarkSharedPaid = viewModel::markSharedJamiyaMemberPaid,
+                        onToggleSharedPayout = viewModel::setSharedJamiyaPayout,
+                        onDeleteSharedJamiya = viewModel::deleteSharedJamiya,
+                        onExportSharedJamiya = { jamiya, members ->
+                            viewModel.exportSharedJamiyaStatement(
+                                context = context,
+                                jamiya = jamiya,
+                                members = members
+                            ) { result ->
+                                result.onFailure {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            "تعذر تصدير كشف الجمعية: ${it.localizedMessage}"
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        onLoadSharedMembers = viewModel::sharedJamiyaMembers,
                         onBack = { navController.popBackStack() }
                     )
                 }
@@ -457,6 +561,48 @@ private fun TawfeerAuthenticatedApp(
                         onAddParserRule = viewModel::addParserRule,
                         onToggleParserRule = viewModel::toggleParserRule,
                         onDeleteParserRule = viewModel::deleteParserRule,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(ROUTE_NOTIFICATIONS, enterTransition = { slideInHorizontally(initialOffsetX = { it }, animationSpec = tween(300)) }, exitTransition = { slideOutHorizontally(targetOffsetX = { it }, animationSpec = tween(300)) }) {
+                    NotificationCenterScreen(
+                        inbox = notificationInbox,
+                        accounts = (accountsState as? UiState.Success)?.data.orEmpty(),
+                        sources = walletSources,
+                        captureEnabled = notificationCaptureEnabled,
+                        onApprove = viewModel::approveNotification,
+                        onReject = viewModel::rejectNotification,
+                        onReopen = viewModel::reopenNotification,
+                        onDelete = viewModel::deleteNotification,
+                        onClearResolved = viewModel::clearResolvedNotifications,
+                        onOpenSources = {
+                            navController.navigate(ROUTE_NOTIFICATION_SOURCES) { launchSingleTop = true }
+                        },
+                        onOpenSettings = {
+                            navigateToTopTab(TawfeerTab.SETTINGS)
+                        },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(ROUTE_NOTIFICATION_SOURCES, enterTransition = { slideInHorizontally(initialOffsetX = { it }, animationSpec = tween(300)) }, exitTransition = { slideOutHorizontally(targetOffsetX = { it }, animationSpec = tween(300)) }) {
+                    NotificationSourcesScreen(
+                        sources = walletSources,
+                        accounts = (accountsState as? UiState.Success)?.data.orEmpty(),
+                        captureEnabled = notificationCaptureEnabled,
+                        onToggleCapture = viewModel::setNotificationCaptureEnabled,
+                        onAddSource = viewModel::addWalletSource,
+                        onUpdateSource = viewModel::updateWalletSource,
+                        onRemoveSource = viewModel::removeWalletSource,
+                        onToggleSource = viewModel::toggleWalletSource,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(ROUTE_RECEIPT_ARCHIVE, enterTransition = { slideInHorizontally(initialOffsetX = { it }, animationSpec = tween(300)) }, exitTransition = { slideOutHorizontally(targetOffsetX = { it }, animationSpec = tween(300)) }) {
+                    ReceiptArchiveScreen(
+                        transactions = (transactionsState as? UiState.Success)?.data.orEmpty(),
                         onBack = { navController.popBackStack() }
                     )
                 }

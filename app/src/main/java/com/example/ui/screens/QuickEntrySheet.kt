@@ -63,6 +63,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -82,6 +83,8 @@ import com.example.ui.components.ContextualPermissionDialog
 import com.example.ui.viewmodel.AiParseState
 import com.example.utils.CurrencyUtils
 import com.example.utils.PermissionUtils
+import com.example.utils.ReceiptStorage
+import coil.compose.AsyncImage
 import java.io.File
 import java.util.UUID
 
@@ -175,6 +178,10 @@ fun QuickEntrySheet(
             editingTransaction?.let { safeEnum(it.source, TransactionSource.MANUAL) } ?: TransactionSource.MANUAL
         )
     }
+    // صورة الفاتورة تُحفظ في أرشيف التطبيق فور اختيارها، وتبقى مرجعاً دائماً للعملية.
+    var receiptPath by remember(editingTransaction?.id) {
+        mutableStateOf(editingTransaction?.attachmentRef.orEmpty())
+    }
 
     // Voice & Clipboard & Permission states
     var voiceInputText by remember { mutableStateOf("") }
@@ -261,14 +268,28 @@ fun QuickEntrySheet(
     val photoPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        uri?.let { loadBitmapFromUri(it)?.let(onParseReceipt) }
+        uri?.let {
+            loadBitmapFromUri(it)?.let { bitmap ->
+                ReceiptStorage.saveReceipt(context, bitmap)?.let { saved ->
+                    receiptPath = ReceiptStorage.appendRef(receiptPath, saved)
+                }
+                onParseReceipt(bitmap)
+            }
+        }
     }
 
     val cameraLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.TakePicture()
     ) { success ->
         if (success) {
-            tempPhotoUri?.let { loadBitmapFromUri(it)?.let(onParseReceipt) }
+            tempPhotoUri?.let {
+                loadBitmapFromUri(it)?.let { bitmap ->
+                    ReceiptStorage.saveReceipt(context, bitmap)?.let { saved ->
+                        receiptPath = ReceiptStorage.appendRef(receiptPath, saved)
+                    }
+                    onParseReceipt(bitmap)
+                }
+            }
         }
     }
 
@@ -555,6 +576,7 @@ fun QuickEntrySheet(
                                 note = note.trim(),
                                 source = activeSource.name,
                                 providerName = acc?.name ?: "نقدي",
+                                attachmentRef = receiptPath.takeIf { it.isNotBlank() },
                                 idempotencyKey = UUID.randomUUID().toString(),
                                 occurredAtMillis = editingTransaction?.occurredAtMillis ?: System.currentTimeMillis()
                             )
@@ -670,6 +692,23 @@ fun QuickEntrySheet(
                             Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("اختيار صورة")
+                        }
+                    }
+                    if (receiptPath.isNotBlank()) {
+                        Text(
+                            "✅ تم حفظ ${ReceiptStorage.refs(receiptPath).size} صورة للفاتورة في أرشيف توفير وستُربط بهذه العملية. يمكنك إضافة المزيد.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        ReceiptStorage.refs(receiptPath).take(3).forEach { path ->
+                            AsyncImage(
+                                model = File(path),
+                                contentDescription = "صورة الفاتورة المحفوظة",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(150.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                            )
                         }
                     }
                 }

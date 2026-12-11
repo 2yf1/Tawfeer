@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -50,16 +55,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.model.ExchangeRatesState
 import com.example.data.model.ParserRule
+import com.example.notifications.TawfeerNotificationPublisher
 import com.example.data.model.YerRegion
 import com.example.parser.BankSmsParserEngine
 import com.example.ui.components.ContextualPermissionDialog
 import com.example.ui.components.TawfeerCard
 import com.example.ui.theme.LocalTawfeerColors
+import com.example.ui.theme.TawfeerPaletteId
+import com.example.ui.theme.TawfeerPalettes
 import com.example.ui.theme.ThemePreference
 import com.example.ui.viewmodel.UiState
 import com.example.utils.CurrencyUtils
@@ -70,11 +79,18 @@ fun SettingsScreen(
     userEmail: String?,
     userName: String?,
     themePreference: ThemePreference,
+    paletteId: TawfeerPaletteId,
     appLockEnabled: Boolean,
     rates: ExchangeRatesState,
+    notificationCaptureEnabled: Boolean,
+    walletSourcesCount: Int,
     onChangeTheme: (ThemePreference) -> Unit,
+    onChangePalette: (TawfeerPaletteId) -> Unit,
     onToggleAppLock: (Boolean, String?) -> Unit,
     onSaveRates: (YerRegion, Double, Double, Double, Double, Double, Double) -> Unit,
+    onToggleNotificationCapture: (Boolean) -> Unit,
+    onOpenNotificationSources: () -> Unit,
+    onOpenNotifications: () -> Unit,
     onOpenParserEngine: () -> Unit,
     onReplayCoachMarks: () -> Unit,
     onSignOut: () -> Unit
@@ -82,6 +98,12 @@ fun SettingsScreen(
     val context = LocalContext.current
     var showPinSetupDialog by remember { mutableStateOf(false) }
     var showRatesDialog by remember { mutableStateOf(false) }
+    var notificationPermissionGranted by remember {
+        mutableStateOf(TawfeerNotificationPublisher.canPostNotifications(context))
+    }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { notificationPermissionGranted = it }
 
     if (showPinSetupDialog) {
         var pinInput by remember { mutableStateOf("") }
@@ -242,6 +264,94 @@ fun SettingsScreen(
                                 modifier = Modifier.testTag("theme_${pref.name.lowercase()}")
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // الهوية البصرية (تُعدّل من ملف BrandPalette.kt)
+        item {
+            TawfeerCard {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("الهوية البصرية الموحدة", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        "هوية Monochromatic Cool باردة وموحدة للوضعين الفاتح والداكن. كل الألوان تُعدَّل من ملف واحد: ui/theme/BrandPalette.kt",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TawfeerPalettes.all.forEach { palette ->
+                            FilterChip(
+                                selected = paletteId == palette.id,
+                                onClick = { onChangePalette(palette.id) },
+                                label = { Text(palette.displayName) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // الإشعارات والرصد التلقائي
+        item {
+            TawfeerCard {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("الرصد التلقائي لإشعارات المحافظ", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                if (notificationCaptureEnabled) "مفعّل — يقرأ فقط المصادر الموثوقة التي تحددها" else "متوقف — لن يقرأ أي إشعار",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = notificationCaptureEnabled,
+                            onCheckedChange = onToggleNotificationCapture
+                        )
+                    }
+                    Text(
+                        "إذن النظام: ${if (PermissionUtils.isNotificationListenerEnabled(context)) "ممنوح" else "غير ممنوح"} • المصادر الموثوقة: $walletSourcesCount",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        "إشعارات الهاتف: ${if (notificationPermissionGranted) "مسموحة" else "غير مسموحة"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = onOpenNotificationSources,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("المحافظ والمصادر") }
+                        OutlinedButton(
+                            onClick = onOpenNotifications,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("مركز الإشعارات") }
+                    }
+                    if (!PermissionUtils.isNotificationListenerEnabled(context)) {
+                        Button(
+                            onClick = { PermissionUtils.openNotificationListenerSettings(context) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("منح إذن قراءة الإشعارات") }
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationPermissionGranted) {
+                        Button(
+                            onClick = { notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("السماح بإشعارات الهاتف") }
                     }
                 }
             }

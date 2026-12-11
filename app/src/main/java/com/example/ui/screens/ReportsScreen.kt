@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,14 +19,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -51,25 +56,28 @@ import com.example.ui.theme.LocalTawfeerColors
 import com.example.ui.viewmodel.UiState
 import com.example.utils.CurrencyUtils
 import com.example.utils.ExportUtils
-
-private val chartPalette = listOf(
-    Color(0xFF728156),
-    Color(0xFF98A77C),
-    Color(0xFFCFE189),
-    Color(0xFF2E7D32),
-    Color(0xFFB8860B),
-    Color(0xFF1565C0)
-)
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun ReportsScreen(
     displayCurrency: String,
     rates: ExchangeRatesState,
     transactionsState: UiState<List<FinancialTransaction>>,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    onOpenReceiptArchive: () -> Unit
 ) {
     val context = LocalContext.current
     val semantic = LocalTawfeerColors.current
+    val chartPalette = listOf(
+        MaterialTheme.colorScheme.primary,
+        semantic.gold,
+        semantic.transfer,
+        semantic.income,
+        semantic.warning,
+        MaterialTheme.colorScheme.secondary
+    )
     val transactions = (transactionsState as? UiState.Success)?.data.orEmpty()
     val activeTransactions = remember(transactions) {
         transactions.filter { safeEnum(it.status, TransactionStatus.POSTED) != TransactionStatus.VOIDED }
@@ -86,7 +94,27 @@ fun ReportsScreen(
         MoneyMath.minorUnitsToDouble(summary.netExpenseMinor, displayCurrency)
     }
 
-    val categorySlices = remember(summary, displayCurrency) {
+    val monthFormatter = remember { SimpleDateFormat("yyyy/MM", Locale.US) }
+    val availableMonths = remember(transactions) {
+        transactions
+            .groupBy { monthFormatter.format(Date(it.occurredAtMillis)) }
+            .keys
+            .sortedDescending()
+    }
+    var selectedMonth by remember(availableMonths) {
+        mutableStateOf(availableMonths.firstOrNull().orEmpty())
+    }
+    val activeMonth = selectedMonth.takeIf { availableMonths.contains(it) }
+        ?: availableMonths.firstOrNull().orEmpty()
+    val monthTransactions = remember(transactions, activeMonth) {
+        if (activeMonth.isBlank()) emptyList()
+        else transactions.filter { monthFormatter.format(Date(it.occurredAtMillis)) == activeMonth }
+    }
+    val monthSummary = remember(monthTransactions, displayCurrency, rates) {
+        LedgerCalculator.summarizeForReports(monthTransactions, displayCurrency, rates)
+    }
+
+    val categorySlices = remember(summary, displayCurrency, chartPalette) {
         summary.categoryNetExpensesMinor.entries
             .sortedByDescending { it.value }
             .take(6)
@@ -264,7 +292,30 @@ fun ReportsScreen(
                 }
             }
 
-            // 1-Click PDF & CSV Export
+            // أرشيف صور الفواتير
+            item {
+                TawfeerCard(onClick = onOpenReceiptArchive) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text("أرشيف صور الفواتير", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                "كل صورة فاتورة محفوظة كمرجع دائم مع تاريخها ومبلغها",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(Icons.AutoMirrored.Rounded.ReceiptLong, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+
+            // تقرير شهري مفصل + تصدير
             item {
                 TawfeerCard {
                     Column(
@@ -272,7 +323,138 @@ fun ReportsScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "تصدير ومشاركة التقارير",
+                            text = "كشف العمليات الشهري",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "كل عملية محفوظة بالتفصيل حسب الشهر، ويمكن تصدير شهر واحد أو كل الأشهر.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (availableMonths.isEmpty()) {
+                            Text("لا توجد أشهر للتصدير بعد.")
+                        } else {
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                availableMonths.forEach { month ->
+                                    FilterChip(
+                                        selected = activeMonth == month,
+                                        onClick = { selectedMonth = month },
+                                        label = { Text(month) }
+                                    )
+                                }
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        "شهر $activeMonth • ${monthTransactions.size} عملية",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        "الدخل: ${MoneyMath.formatMinorUnits(monthSummary.incomeMinor, displayCurrency)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = semantic.income
+                                    )
+                                    Text(
+                                        "صافي المصروفات: ${MoneyMath.formatMinorUnits(monthSummary.netExpenseMinor, displayCurrency)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = semantic.expense
+                                    )
+                                    Text(
+                                        "الصافي: ${MoneyMath.formatMinorUnits(monthSummary.netCashFlowMinor, displayCurrency)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    val topCategories = monthSummary.categoryNetExpensesMinor.entries
+                                        .sortedByDescending { it.value }
+                                        .take(4)
+                                    topCategories.forEach { entry ->
+                                        Text(
+                                            "• ${entry.key}: ${MoneyMath.formatMinorUnits(entry.value, displayCurrency)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(
+                                    onClick = {
+                                        ExportUtils.exportMonthlyReportPdf(
+                                            context = context,
+                                            monthLabel = activeMonth,
+                                            transactions = monthTransactions,
+                                            displayCurrency = displayCurrency,
+                                            rates = rates
+                                        ).onFailure { onShowMessage("تعذر تصدير تقرير الشهر: ${it.localizedMessage}") }
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("export_month_pdf_button")
+                                ) {
+                                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("PDF لهذا الشهر")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        ExportUtils.exportCsvAndShare(
+                                            context = context,
+                                            transactions = monthTransactions,
+                                            fileNamePrefix = "tawfeer_month_${activeMonth.replace('/', '-')}"
+                                        ).onFailure { onShowMessage("تعذر تصدير CSV الشهر: ${it.localizedMessage}") }
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Rounded.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("CSV للشهر")
+                                }
+                            }
+                            Button(
+                                onClick = {
+                                    ExportUtils.exportAllMonthsPdf(
+                                        context = context,
+                                        transactions = activeTransactions,
+                                        displayCurrency = displayCurrency,
+                                        rates = rates
+                                    ).onFailure { onShowMessage("تعذر تصدير كل الأشهر: ${it.localizedMessage}") }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("export_all_months_pdf_button")
+                            ) {
+                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("تصدير كل الأشهر في PDF واحد")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // تصدير شامل إضافي
+            item {
+                TawfeerCard {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "تصدير سريع",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -280,25 +462,6 @@ fun ReportsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Button(
-                                onClick = {
-                                    ExportUtils.exportPdfAndShare(
-                                        context = context,
-                                        transactions = activeTransactions,
-                                        totalIncomeFormatted = MoneyMath.formatMinorUnits(summary.incomeMinor, displayCurrency),
-                                        totalExpenseFormatted = MoneyMath.formatMinorUnits(summary.netExpenseMinor, displayCurrency)
-                                    ).onFailure { onShowMessage("تعذر تصدير PDF: ${it.localizedMessage}") }
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("export_pdf_button")
-                            ) {
-                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("تصدير PDF")
-                            }
-
                             OutlinedButton(
                                 onClick = {
                                     ExportUtils.exportCsvAndShare(context, activeTransactions)
@@ -311,7 +474,7 @@ fun ReportsScreen(
                             ) {
                                 Icon(Icons.Rounded.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("ملف Excel/CSV")
+                                Text("كل العمليات CSV")
                             }
                         }
                     }

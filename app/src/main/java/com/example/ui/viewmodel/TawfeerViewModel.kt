@@ -1,5 +1,6 @@
 package com.example.ui.viewmodel
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -7,6 +8,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.firebase.MigrationOutcome
 import com.example.data.firebase.TawfeerAiService
 import com.example.data.firebase.TawfeerRepository
+import com.example.data.local.NotificationInboxStore
+import com.example.data.local.NotificationSettingsStore
 import com.example.data.model.Budget
 import com.example.data.model.ChatMessage
 import com.example.data.model.DebtRecord
@@ -16,21 +19,31 @@ import com.example.data.model.FinancialAccount
 import com.example.data.model.FinancialTransaction
 import com.example.data.model.JamiyaRecord
 import com.example.data.model.LedgerEntry
+import com.example.data.model.NotificationReviewStatus
 import com.example.data.model.ParsedTransactionCandidate
 import com.example.data.model.ParserRule
 import com.example.data.model.PreciousAsset
 import com.example.data.model.SavingsGoal
+import com.example.data.model.SharedJamiya
+import com.example.data.model.SharedJamiyaMember
+import com.example.data.model.StoredNotification
 import com.example.data.model.TransactionAuditLog
 import com.example.data.model.TransactionSource
 import com.example.data.model.UserProfile
+import com.example.data.model.WalletSource
 import com.example.data.model.YerRegion
 import com.example.data.prefs.TawfeerPreferences
+import com.example.domain.ai.CopilotScope
+import com.example.domain.ai.CopilotScopeGuard
 import com.example.domain.ledger.AccountIntegrityResult
 import com.example.domain.ledger.LedgerCalculator
 import com.example.domain.money.MoneyMath
 import com.example.parser.AutoTransactionBus
 import com.example.parser.BankSmsParserEngine
+import com.example.ui.theme.TawfeerPaletteId
 import com.example.ui.theme.ThemePreference
+import com.example.utils.CurrencyUtils
+import com.example.utils.ExportUtils
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -64,8 +77,13 @@ class TawfeerViewModel(
     private val repository: TawfeerRepository,
     private val aiService: TawfeerAiService,
     private val prefs: TawfeerPreferences,
-    private val currentUserId: String
+    private val currentUserId: String,
+    private val inboxStore: NotificationInboxStore,
+    private val notificationSettings: NotificationSettingsStore
 ) : ViewModel() {
+
+    private val currentEmail: String =
+        Firebase.auth.currentUser?.email?.trim()?.lowercase().orEmpty()
 
     private fun <T> Flow<T>.toSafeUiState(errorFallback: String): StateFlow<UiState<T>> =
         map<T, UiState<T>> { UiState.Success(it) }
@@ -136,6 +154,25 @@ class TawfeerViewModel(
     val pendingNotifications: StateFlow<List<DetectedNotificationEvent>> =
         AutoTransactionBus.pendingEvents
 
+    /** كل الإشعارات المحفوظة (جديدة، معتمدة، مستبعدة) مع تاريخها ووقتها. */
+    val notificationInbox: StateFlow<List<StoredNotification>> = inboxStore.notifications
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    /** المصادر الموثوقة التي حددها المستخدم. */
+    val walletSources: StateFlow<List<WalletSource>> = notificationSettings.sources
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    /** مفتاح الرصد التلقائي (موجود في الإعدادات فقط). */
+    val notificationCaptureEnabled: StateFlow<Boolean> = notificationSettings.enabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
+
+    val sharedJamiyasState: StateFlow<UiState<List<SharedJamiya>>> =
+        repository.observeSharedJamiyas(currentEmail)
+            .toSafeUiState("تعذر تحميل الجمعيات المشتركة")
+
+    val paletteId: StateFlow<TawfeerPaletteId> = prefs.paletteId
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), TawfeerPaletteId.BANKING_NAVY)
+
     val integrityResults: StateFlow<List<AccountIntegrityResult>> =
         ledgerCoordinator.integrityResults
 
@@ -198,6 +235,144 @@ class TawfeerViewModel(
 
     fun setThemePreference(theme: ThemePreference) {
         viewModelScope.launch { prefs.setThemePreference(theme) }
+    }
+
+    fun setPaletteId(paletteId: TawfeerPaletteId) {
+        viewModelScope.launch {
+            prefs.setPaletteId(paletteId)
+            _statusBanner.value = "تم تطبيق الهوية البصرية: ${paletteId.labelAr}"
+        }
+    }
+
+    // --- مركز الإشعارات والمصادر الموثوقة ---
+    fun setNotificationCaptureEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            notificationSettings.setEnabled(enabled)
+            _statusBanner.value = if (enabled) "تم تشغيل الرصد التلقائي" else "تم إيقاف الرصد التلقائي"
+        }
+    }
+
+    fun addWalletSource(source: WalletSource) {
+        viewModelScope.launch {
+            notificationSettings.upsertSource(source)
+            _statusBanner.value = "تمت إضافة المصدر: ${source.displayName}"
+        }
+    }
+
+    fun updateWalletSource(source: WalletSource) {
+        viewModelScope.launch {
+            notificationSettings.upsertSource(source)
+            _statusBanner.value = "تم تحديث إعدادات المصدر: ${source.displayName}"
+        }
+    }
+
+    fun removeWalletSource(sourceId: String) {
+        viewModelScope.launch { notificationSettings.removeSource(sourceId) }
+    }
+
+    fun toggleWalletSource(sourceId: String, enabled: Boolean) {
+        viewModelScope.launch { notificationSettings.toggleSource(sourceId, enabled) }
+    }
+
+    fun approveNotification(item: StoredNotification, accountId: String) {
+        if (accountId.isBlank()) {
+            _statusBanner.value = "يرجى اختيار الحساب أو المحفظة أولاً"
+            return
+        }
+        viewModelScope.launch {
+            val amountMinor = MoneyMath.doubleToMinorUnits(item.amount, item.currency)
+            val tx = FinancialTransaction(
+                userId = currentUserId,
+                accountId = accountId,
+                type = item.type,
+                amount = item.amount,
+                amountMinor = amountMinor,
+                currency = item.currency,
+                category = item.category,
+                merchant = item.merchant,
+                note = item.body.take(200),
+                source = TransactionSource.AUTO_NOTIFICATION.name,
+                providerName = item.providerName,
+                idempotencyKey = "notif_${item.id}",
+                occurredAtMillis = item.postedAtMillis
+            )
+            repository.postLedgerTransaction(tx, exchangeRates.value, displayCurrency.value)
+                .onSuccess { transactionId ->
+                    inboxStore.updateStatus(
+                        id = item.id,
+                        status = NotificationReviewStatus.APPROVED,
+                        accountId = accountId,
+                        transactionId = transactionId
+                    )
+                    _statusBanner.value = "تم اعتماد العملية وتسجيلها في الدفتر"
+                }
+                .onFailure {
+                    _statusBanner.value = it.localizedMessage ?: "تعذر اعتماد العملية"
+                }
+        }
+    }
+
+    fun rejectNotification(item: StoredNotification) {
+        viewModelScope.launch {
+            inboxStore.updateStatus(item.id, NotificationReviewStatus.REJECTED)
+            _statusBanner.value = "تم استبعاد الإشعار (يمكن التراجع عنه في أي وقت)"
+        }
+    }
+
+    /**
+     * إعادة فتح قرار سابق: إن كانت العملية قد سُجلت تُلغى بقيد عكسي،
+     * ثم يرجع الإشعار إلى «بانتظار المراجعة» ليتم اختيار حساب آخر أو رفضه.
+     */
+    fun reopenNotification(item: StoredNotification) {
+        viewModelScope.launch {
+            if (item.transactionId.isNotBlank()) {
+                val cached = (transactionsState.value as? UiState.Success)?.data
+                    ?.firstOrNull { it.id == item.transactionId }
+                val tx = cached ?: repository.getTransactionById(item.transactionId)
+                if (tx != null) {
+                    repository.voidTransaction(tx, "إعادة فتح قرار الإشعار")
+                }
+            }
+            inboxStore.updateStatus(
+                id = item.id,
+                status = NotificationReviewStatus.PENDING,
+                clearTransactionId = true
+            )
+            _statusBanner.value = "أصبح الإشعار قابلاً للمراجعة من جديد"
+        }
+    }
+
+    fun deleteNotification(itemId: String) {
+        viewModelScope.launch { inboxStore.remove(itemId) }
+    }
+
+    fun clearResolvedNotifications() {
+        viewModelScope.launch {
+            inboxStore.removeResolved()
+            _statusBanner.value = "تم حذف الإشعارات المعتمدة والمستبعدة"
+        }
+    }
+
+    fun clearAllNotifications() {
+        viewModelScope.launch { inboxStore.clearAll() }
+    }
+
+    fun suggestAccountForNotification(item: StoredNotification): String {
+        val accounts = (accountsState.value as? UiState.Success)?.data.orEmpty()
+        val linked = walletSources.value.firstOrNull { source ->
+            source.linkedAccountId.isNotBlank() &&
+                (source.packageName.equals(item.packageName, ignoreCase = true) ||
+                    item.appLabel.equals(source.displayName, ignoreCase = true))
+        }?.linkedAccountId
+        if (!linked.isNullOrBlank() && accounts.any { it.id == linked }) return linked
+
+        if (item.accountId.isNotBlank() && accounts.any { it.id == item.accountId }) return item.accountId
+        val provider = item.providerName.substringBefore(" ").trim()
+        return accounts.firstOrNull {
+            it.name.contains(provider, ignoreCase = true) ||
+                it.provider.contains(provider, ignoreCase = true) ||
+                provider.contains(it.name, ignoreCase = true)
+        }?.id ?: accounts.firstOrNull()?.id.orEmpty()
     }
 
     fun setDisplayCurrency(currency: String) {
@@ -325,11 +500,55 @@ class TawfeerViewModel(
     fun toggleParserRule(ruleId: String, enabled: Boolean) = modulesCoordinator.toggleParserRule(ruleId, enabled)
     fun deleteParserRule(ruleId: String) = modulesCoordinator.deleteParserRule(ruleId)
 
+    // --- الجمعيات المشتركة بين المستخدمين ---
+    fun sharedJamiyaMembers(jamiyaId: String): Flow<List<SharedJamiyaMember>> =
+        repository.observeSharedJamiyaMembers(jamiyaId)
+
+    fun createSharedJamiya(jamiya: SharedJamiya, members: List<SharedJamiyaMember>) =
+        modulesCoordinator.createSharedJamiya(jamiya, members)
+
+    fun addSharedJamiyaMember(jamiyaId: String, member: SharedJamiyaMember) =
+        modulesCoordinator.addSharedJamiyaMember(jamiyaId, member)
+
+    fun removeSharedJamiyaMember(jamiyaId: String, member: SharedJamiyaMember) =
+        modulesCoordinator.removeSharedJamiyaMember(jamiyaId, member)
+
+    fun markSharedJamiyaMemberPaid(jamiyaId: String, member: SharedJamiyaMember) =
+        modulesCoordinator.markSharedJamiyaMemberPaid(jamiyaId, member)
+
+    fun setSharedJamiyaPayout(jamiyaId: String, member: SharedJamiyaMember, received: Boolean) =
+        modulesCoordinator.setSharedJamiyaPayout(jamiyaId, member, received)
+
+    fun deleteSharedJamiya(jamiyaId: String) = modulesCoordinator.deleteSharedJamiya(jamiyaId)
+
     fun sendCopilotMessage(query: String) {
         val trimmed = query.trim()
         if (trimmed.isBlank() || _isCopilotStreaming.value) return
 
+        val scope = CopilotScopeGuard.classify(trimmed)
         val userMsg = ChatMessage(id = "u_${System.currentTimeMillis()}", isUser = true, text = trimmed)
+
+        if (scope == CopilotScope.OUT_OF_SCOPE) {
+            _chatMessages.update {
+                it + userMsg + ChatMessage(
+                    id = "b_${System.currentTimeMillis() + 1}",
+                    isUser = false,
+                    text = CopilotScopeGuard.REFUSAL_MESSAGE
+                )
+            }
+            return
+        }
+        if (scope == CopilotScope.GREETING) {
+            _chatMessages.update {
+                it + userMsg + ChatMessage(
+                    id = "b_${System.currentTimeMillis() + 1}",
+                    isUser = false,
+                    text = CopilotScopeGuard.greetingResponse()
+                )
+            }
+            return
+        }
+
         val botId = "b_${System.currentTimeMillis() + 1}"
         _chatMessages.update { it + userMsg + ChatMessage(id = botId, isUser = false, text = "...") }
         _isCopilotStreaming.value = true
@@ -374,24 +593,149 @@ class TawfeerViewModel(
         val transactions = (transactionsState.value as? UiState.Success)?.data.orEmpty()
         val budgets = (budgetsState.value as? UiState.Success)?.data.orEmpty()
         val goals = (goalsState.value as? UiState.Success)?.data.orEmpty()
+        val debts = (debtsState.value as? UiState.Success)?.data.orEmpty()
+        val jamiyas = (jamiyasState.value as? UiState.Success)?.data.orEmpty()
+        val sharedJamiyas = (sharedJamiyasState.value as? UiState.Success)?.data.orEmpty()
+        val assets = (assetsState.value as? UiState.Success)?.data.orEmpty()
 
         val totalBalanceMinor = accounts.sumOf {
             MoneyMath.convertMinorUnits(it.effectiveBalanceMinor(), it.currency, cur, rates)
         }
-        val reportSummary = LedgerCalculator.summarizeForReports(transactions, cur, rates)
-        val byCategory = reportSummary.categoryNetExpensesMinor.entries
+        val allSummary = LedgerCalculator.summarizeForReports(transactions, cur, rates)
+
+        val calendar = java.util.Calendar.getInstance()
+        calendar.set(java.util.Calendar.DAY_OF_MONTH, 1)
+        calendar.set(java.util.Calendar.HOUR_OF_DAY, 0)
+        calendar.set(java.util.Calendar.MINUTE, 0)
+        calendar.set(java.util.Calendar.SECOND, 0)
+        calendar.set(java.util.Calendar.MILLISECOND, 0)
+        val monthStart = calendar.timeInMillis
+        val monthTransactions = transactions.filter { it.occurredAtMillis >= monthStart }
+        val monthSummary = LedgerCalculator.summarizeForReports(monthTransactions, cur, rates)
+        val monthLabel = java.text.SimpleDateFormat("yyyy/MM", java.util.Locale.US)
+            .format(java.util.Date(monthStart))
+
+        val byCategory = monthSummary.categoryNetExpensesMinor.entries
             .sortedByDescending { it.value }
             .take(5)
             .joinToString("، ") { "${it.key}: ${MoneyMath.formatMinorUnits(it.value, cur)}" }
 
+        val accountLines = accounts.joinToString("\n") { acc ->
+            "- ${acc.name} (${acc.type}) بعملة ${acc.currency}: " +
+                MoneyMath.formatMinorUnits(acc.effectiveBalanceMinor(), acc.currency)
+        }.ifBlank { "- لا توجد حسابات بعد" }
+
+        val recentLines = transactions.take(10).joinToString("\n") { tx ->
+            "- ${CurrencyUtils.formatDateShort(tx.occurredAtMillis)} | ${safeTxType(tx.type)} | " +
+                "${MoneyMath.formatMinorUnits(tx.effectiveAmountMinor(), tx.currency)} | " +
+                "${tx.category} | ${tx.merchant.ifBlank { tx.providerName }}"
+        }.ifBlank { "- لا توجد عمليات مسجلة" }
+
+        val budgetLines = budgets.take(8).joinToString("\n") { b ->
+            val spent = monthSummary.categoryNetExpensesMinor[b.category] ?: 0L
+            "- ${b.category}: ${MoneyMath.formatMinorUnits(spent, cur)} من ${MoneyMath.formatMinorUnits(MoneyMath.doubleToMinorUnits(b.limitAmount, b.currency), cur)} (${b.period})"
+        }.ifBlank { "- لا توجد ميزانيات" }
+
+        val goalLines = goals.joinToString("\n") { g ->
+            "- ${g.title}: ${CurrencyUtils.formatAmount(g.currentAmount, g.currency)} من ${CurrencyUtils.formatAmount(g.targetAmount, g.currency)}"
+        }.ifBlank { "- لا توجد أهداف ادخار" }
+
+        val debtLines = debts.joinToString("\n") { d ->
+            val remaining = (d.amount - d.paidAmount).coerceAtLeast(0.0)
+            val direction = if (d.direction == "LENT") "مستحق لي" else "مستحق عليّ"
+            "- ${d.personName}: $direction ${CurrencyUtils.formatAmount(remaining, d.currency)} (المدفوع ${CurrencyUtils.formatAmount(d.paidAmount, d.currency)} من ${CurrencyUtils.formatAmount(d.amount, d.currency)})"
+        }.ifBlank { "- لا توجد ديون" }
+
+        val jamiyaLines = jamiyas.joinToString("\n") { j ->
+            "- ${j.title}: سهم ${CurrencyUtils.formatAmount(j.monthlyShare, j.currency)}، مدفوع ${j.paidMonths}/${j.totalMembers}، دورك ${j.myTurnOrder}، ${if (j.receivedPayout) "تم استلام القبض" else "لم تستلم بعد"}"
+        }.ifBlank { "- لا توجد جمعيات شخصية" }
+
+        val sharedLines = sharedJamiyas.joinToString("\n") { j ->
+            "- ${j.title}: ${j.memberEmails.size} أعضاء، سهم ${CurrencyUtils.formatAmount(j.monthlyShare, j.currency)}، الإجمالي المتوقع ${CurrencyUtils.formatAmount(j.monthlyShare * j.memberEmails.size.coerceAtLeast(1), j.currency)}"
+        }.ifBlank { "- لا توجد جمعيات مشتركة" }
+
+        val metalsUsd = assets.sumOf { CurrencyUtils.assetValueUsd(it, rates) }
+        val metalsValue = CurrencyUtils.fromUsd(metalsUsd, cur, rates)
+
         return """
-            - عملة العرض: $cur (منطقة الصرف: ${rates.yerRegion.labelAr})
-            - إجمالي الرصيد في الحسابات (${accounts.size} حساب): ${MoneyMath.formatMinorUnits(totalBalanceMinor, cur)}
-            - إجمالي الدخل الصافي: ${MoneyMath.formatMinorUnits(reportSummary.incomeMinor, cur)}
-            - صافي المصروفات (بعد خصم المستردات والعمليات الملغاة): ${MoneyMath.formatMinorUnits(reportSummary.netExpenseMinor, cur)}
-            - أعلى تصنيفات الإنفاق: ${byCategory.ifBlank { "لا يوجد إنفاق مسجل بعد" }}
-            - عدد الميزانيات: ${budgets.size} | عدد أهداف الادخار: ${goals.size}
+            [بيانات المستخدم الحقيقية — استخدمها فقط ولا تختلق أرقاماً]
+            - التاريخ: ${CurrencyUtils.formatDateShort(System.currentTimeMillis())} | عملة العرض: $cur | منطقة الصرف: ${rates.yerRegion.labelAr}
+            - إجمالي الرصيد المتاح (${accounts.size} حساب): ${MoneyMath.formatMinorUnits(totalBalanceMinor, cur)}
+            - الشهر الحالي ($monthLabel): الدخل ${MoneyMath.formatMinorUnits(monthSummary.incomeMinor, cur)} | صافي المصروفات ${MoneyMath.formatMinorUnits(monthSummary.netExpenseMinor, cur)} | التدفق الصافي ${MoneyMath.formatMinorUnits(monthSummary.netCashFlowMinor, cur)}
+            - إجمالي كل الفترات: الدخل ${MoneyMath.formatMinorUnits(allSummary.incomeMinor, cur)} | صافي المصروفات ${MoneyMath.formatMinorUnits(allSummary.netExpenseMinor, cur)}
+            - أعلى فئات إنفاق هذا الشهر: ${byCategory.ifBlank { "لا يوجد إنفاق مسجل بعد" }}
+            - أسعار الصرف: دولار صنعاء ${rates.usdToYerSanaa} | سعودي صنعاء ${rates.sarToYerSanaa} | دولار عدن ${rates.usdToYerAden} | سعودي عدن ${rates.sarToYerAden} | ذهب 24 ${rates.gold24PerGramUsd}$/جم
+
+            الحسابات والمحافظ:
+            $accountLines
+
+            أحدث 10 عمليات:
+            $recentLines
+
+            الميزانيات (مصروف الشهر الحالي):
+            $budgetLines
+
+            أهداف الادخار:
+            $goalLines
+
+            الديون والسلف:
+            $debtLines
+
+            الجمعيات الشخصية:
+            $jamiyaLines
+
+            الجمعيات المشتركة:
+            $sharedLines
+
+            الذهب والفضة: ${assets.size} أصل بقيمة تقريبية ${CurrencyUtils.formatAmount(metalsValue, cur)} (تُحتسب الزكاة عند بلوغ النصاب وحولان الحول)
         """.trimIndent()
+    }
+
+    private fun safeTxType(raw: String): String =
+        runCatching { com.example.data.model.TransactionType.valueOf(raw).labelAr }.getOrDefault(raw)
+
+    // --- تصدير كشف حساب دين لأي شخص ---
+    fun exportDebtStatement(
+        context: Context,
+        personName: String,
+        debts: List<DebtRecord>,
+        displayCurrency: String,
+        onDone: (Result<Unit>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val payments = mutableMapOf<String, List<com.example.data.model.DebtPayment>>()
+            debts.forEach { debt ->
+                repository.getDebtPayments(debt.id)
+                    .onSuccess { payments[debt.id] = it }
+            }
+            val result = ExportUtils.exportDebtStatementPdf(
+                context = context,
+                personName = personName,
+                debts = debts,
+                paymentsByDebt = payments,
+                displayCurrency = displayCurrency
+            )
+            if (result.isSuccess) {
+                _statusBanner.value = "تم إنشاء كشف حساب $personName"
+            }
+            onDone(result)
+        }
+    }
+
+    // --- تصدير كشف الجمعية المشتركة (PDF) ---
+    fun exportSharedJamiyaStatement(
+        context: Context,
+        jamiya: com.example.data.model.SharedJamiya,
+        members: List<com.example.data.model.SharedJamiyaMember>,
+        onDone: (Result<Unit>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = ExportUtils.exportSharedJamiyaStatementPdf(context, jamiya, members)
+            if (result.isSuccess) {
+                _statusBanner.value = "تم إنشاء كشف جمعية ${jamiya.title}"
+            }
+            onDone(result)
+        }
     }
 
     private companion object {

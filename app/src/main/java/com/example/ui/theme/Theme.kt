@@ -18,15 +18,25 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
+/**
+ * ألوان دلالية تُستخدم في كل الشاشات، مشتقة من BrandPalette.
+ * راجع ملف ui/theme/BrandPalette.kt لتغيير الهوية البصرية بالكامل.
+ */
 @Immutable
 data class TawfeerSemanticColors(
-    val income: Color = IncomeLight,
-    val expense: Color = ExpenseLight,
-    val transfer: Color = TransferLight,
-    val gold: Color = GoldAccentLight,
-    val warning: Color = WarningLight,
-    val cardBorder: Color = TawfeerLightBorder,
-    val mutedAccent: Color = TawfeerLightMuted,
+    val income: Color = TawfeerPalettes.BANKING_NAVY.income,
+    val expense: Color = TawfeerPalettes.BANKING_NAVY.expense,
+    val transfer: Color = TawfeerPalettes.BANKING_NAVY.transfer,
+    val gold: Color = TawfeerPalettes.BANKING_NAVY.gold,
+    val warning: Color = TawfeerPalettes.BANKING_NAVY.warning,
+    val cardBorder: Color = TawfeerPalettes.BANKING_NAVY.lightBorder,
+    val mutedAccent: Color = TawfeerPalettes.BANKING_NAVY.lightMuted,
+    val heroGradientStart: Color = TawfeerPalettes.BANKING_NAVY.heroGradientStart,
+    val heroGradientMid: Color = TawfeerPalettes.BANKING_NAVY.heroGradientMid,
+    val heroGradientEnd: Color = TawfeerPalettes.BANKING_NAVY.heroGradientEnd,
+    val heroContent: Color = TawfeerPalettes.BANKING_NAVY.heroContent,
+    val heroMuted: Color = TawfeerPalettes.BANKING_NAVY.heroMuted,
+    val paletteId: TawfeerPaletteId = TawfeerPaletteId.BANKING_NAVY,
     val isDark: Boolean = false
 )
 
@@ -36,50 +46,54 @@ enum class ThemePreference {
     SYSTEM, LIGHT, DARK
 }
 
-private val LightColorScheme = lightColorScheme(
-    primary = TawfeerLightPrimary,
-    onPrimary = Color.White,
-    primaryContainer = TawfeerLightBorder,
-    onPrimaryContainer = TawfeerLightTextPrimary,
-    secondary = TawfeerLightSecondary,
+private fun lightScheme(palette: BrandPalette): ColorScheme = lightColorScheme(
+    primary = palette.lightPrimary,
+    onPrimary = palette.lightOnPrimary,
+    primaryContainer = palette.lightSurfaceVariant,
+    onPrimaryContainer = palette.lightPrimary,
+    secondary = palette.lightSecondary,
     onSecondary = Color.White,
-    secondaryContainer = TawfeerLightMuted,
-    onSecondaryContainer = TawfeerLightTextPrimary,
-    tertiary = TawfeerLightSoft,
+    secondaryContainer = palette.lightMuted.copy(alpha = 0.28f),
+    onSecondaryContainer = palette.lightTextPrimary,
+    tertiary = palette.gold,
     onTertiary = Color.White,
-    background = TawfeerLightBg,
-    onBackground = TawfeerLightTextPrimary,
-    surface = TawfeerLightSurface,
-    onSurface = TawfeerLightTextPrimary,
-    surfaceVariant = TawfeerLightSurfaceVariant,
-    onSurfaceVariant = TawfeerLightTextSecondary,
-    outline = TawfeerLightBorder,
-    outlineVariant = TawfeerLightMuted,
-    error = ExpenseLight,
-    onError = Color.White
+    background = palette.lightBackground,
+    onBackground = palette.lightTextPrimary,
+    surface = palette.lightSurface,
+    onSurface = palette.lightTextPrimary,
+    surfaceVariant = palette.lightSurfaceVariant,
+    onSurfaceVariant = palette.lightTextSecondary,
+    outline = palette.lightBorder,
+    outlineVariant = palette.lightMuted,
+    error = palette.expense,
+    onError = Color.White,
+    errorContainer = palette.expense.copy(alpha = 0.12f),
+    onErrorContainer = palette.expense
 )
 
-private val DarkColorScheme = darkColorScheme(
-    primary = TawfeerDarkPrimary,
-    onPrimary = TawfeerDarkBg,
-    primaryContainer = TawfeerDarkBorder,
-    onPrimaryContainer = TawfeerDarkTextPrimary,
-    secondary = TawfeerDarkSecondary,
-    onSecondary = TawfeerDarkBg,
-    secondaryContainer = TawfeerDarkMuted,
-    onSecondaryContainer = TawfeerDarkTextPrimary,
-    tertiary = TawfeerDarkSecondary,
-    onTertiary = TawfeerDarkBg,
-    background = TawfeerDarkBg,
-    onBackground = TawfeerDarkTextPrimary,
-    surface = TawfeerDarkSurface,
-    onSurface = TawfeerDarkTextPrimary,
-    surfaceVariant = TawfeerDarkSurfaceVariant,
-    onSurfaceVariant = TawfeerDarkTextSecondary,
-    outline = TawfeerDarkBorder,
-    outlineVariant = TawfeerDarkMuted,
-    error = ExpenseDark,
-    onError = TawfeerDarkBg
+private fun darkScheme(palette: BrandPalette): ColorScheme = darkColorScheme(
+    primary = palette.darkPrimary,
+    onPrimary = palette.darkOnPrimary,
+    primaryContainer = palette.darkSurfaceVariant,
+    onPrimaryContainer = palette.darkTextPrimary,
+    secondary = palette.darkSecondary,
+    onSecondary = palette.darkBackground,
+    secondaryContainer = palette.darkMuted,
+    onSecondaryContainer = palette.darkTextPrimary,
+    tertiary = palette.gold,
+    onTertiary = palette.darkBackground,
+    background = palette.darkBackground,
+    onBackground = palette.darkTextPrimary,
+    surface = palette.darkSurface,
+    onSurface = palette.darkTextPrimary,
+    surfaceVariant = palette.darkSurfaceVariant,
+    onSurfaceVariant = palette.darkTextSecondary,
+    outline = palette.darkBorder,
+    outlineVariant = palette.darkMuted,
+    error = palette.expense,
+    onError = Color.White,
+    errorContainer = palette.expense.copy(alpha = 0.24f),
+    onErrorContainer = palette.darkTextPrimary
 )
 
 val TawfeerShapes = Shapes(
@@ -111,6 +125,7 @@ private fun animateScheme(target: ColorScheme): ColorScheme {
 @Composable
 fun TawfeerTheme(
     themePreference: ThemePreference = ThemePreference.SYSTEM,
+    paletteId: TawfeerPaletteId = TawfeerPaletteId.BANKING_NAVY,
     content: @Composable () -> Unit
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -120,30 +135,24 @@ fun TawfeerTheme(
         ThemePreference.DARK -> true
     }
 
-    val colorScheme = animateScheme(if (useDark) DarkColorScheme else LightColorScheme)
-    val semanticColors = if (useDark) {
-        TawfeerSemanticColors(
-            income = IncomeDark,
-            expense = ExpenseDark,
-            transfer = TransferDark,
-            gold = GoldAccentDark,
-            warning = WarningDark,
-            cardBorder = TawfeerDarkBorder,
-            mutedAccent = TawfeerDarkMuted,
-            isDark = true
-        )
-    } else {
-        TawfeerSemanticColors(
-            income = IncomeLight,
-            expense = ExpenseLight,
-            transfer = TransferLight,
-            gold = GoldAccentLight,
-            warning = WarningLight,
-            cardBorder = TawfeerLightBorder,
-            mutedAccent = TawfeerLightMuted,
-            isDark = false
-        )
-    }
+    val palette = TawfeerPalettes.of(paletteId)
+    val colorScheme = animateScheme(if (useDark) darkScheme(palette) else lightScheme(palette))
+    val semanticColors = TawfeerSemanticColors(
+        income = if (useDark) palette.incomeDark else palette.income,
+        expense = if (useDark) palette.expenseDark else palette.expense,
+        transfer = if (useDark) palette.transferDark else palette.transfer,
+        gold = if (useDark) palette.goldDark else palette.gold,
+        warning = if (useDark) palette.warningDark else palette.warning,
+        cardBorder = if (useDark) palette.darkBorder else palette.lightBorder,
+        mutedAccent = if (useDark) palette.darkMuted else palette.lightMuted,
+        heroGradientStart = palette.heroGradientStart,
+        heroGradientMid = palette.heroGradientMid,
+        heroGradientEnd = palette.heroGradientEnd,
+        heroContent = palette.heroContent,
+        heroMuted = palette.heroMuted,
+        paletteId = palette.id,
+        isDark = useDark
+    )
 
     CompositionLocalProvider(
         LocalLayoutDirection provides LayoutDirection.Rtl,
