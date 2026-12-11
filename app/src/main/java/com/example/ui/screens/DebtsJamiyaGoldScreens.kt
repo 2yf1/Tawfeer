@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import kotlinx.coroutines.flow.Flow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -28,7 +29,10 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Diamond
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -44,6 +48,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -67,6 +72,8 @@ import com.example.data.model.FinancialAccount
 import com.example.data.model.JamiyaRecord
 import com.example.data.model.MetalType
 import com.example.data.model.PreciousAsset
+import com.example.data.model.SharedJamiya
+import com.example.data.model.SharedJamiyaMember
 import com.example.data.model.safeEnum
 import com.example.ui.components.TawfeerCard
 import com.example.ui.components.TawfeerEmptyState
@@ -79,23 +86,38 @@ import com.example.utils.PermissionUtils
 fun DebtsJamiyaScreen(
     debtsState: UiState<List<DebtRecord>>,
     jamiyasState: UiState<List<JamiyaRecord>>,
+    sharedJamiyasState: UiState<List<SharedJamiya>>,
+    currentUserEmail: String,
+    currentUid: String,
     defaultCurrency: String,
     onAddDebt: (DebtRecord) -> Unit,
     onPayDebt: (DebtRecord, Double) -> Unit,
     onDeleteDebt: (String) -> Unit,
+    onExportDebtStatement: (String, List<DebtRecord>) -> Unit,
     onAddJamiya: (JamiyaRecord) -> Unit,
     onAdvanceJamiya: (JamiyaRecord, Boolean?) -> Unit,
     onDeleteJamiya: (String) -> Unit,
+    onCreateSharedJamiya: (SharedJamiya, List<SharedJamiyaMember>) -> Unit,
+    onAddSharedMember: (String, SharedJamiyaMember) -> Unit,
+    onRemoveSharedMember: (String, SharedJamiyaMember) -> Unit,
+    onMarkSharedPaid: (String, SharedJamiyaMember) -> Unit,
+    onToggleSharedPayout: (String, SharedJamiyaMember, Boolean) -> Unit,
+    onDeleteSharedJamiya: (String) -> Unit,
+    onExportSharedJamiya: (SharedJamiya, List<SharedJamiyaMember>) -> Unit,
+    onLoadSharedMembers: (String) -> Flow<List<SharedJamiyaMember>>,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val semantic = LocalTawfeerColors.current
     val debts = (debtsState as? UiState.Success)?.data.orEmpty()
     val jamiyas = (jamiyasState as? UiState.Success)?.data.orEmpty()
+    val sharedJamiyas = (sharedJamiyasState as? UiState.Success)?.data.orEmpty()
 
     var tabIndex by remember { mutableIntStateOf(0) }
     var showAddDebt by remember { mutableStateOf(false) }
     var showAddJamiya by remember { mutableStateOf(false) }
+    var showAddShared by remember { mutableStateOf(false) }
+    var addMemberToJamiya by remember { mutableStateOf<SharedJamiya?>(null) }
 
     if (showAddDebt) {
         var personName by remember { mutableStateOf("") }
@@ -221,6 +243,139 @@ fun DebtsJamiyaScreen(
         )
     }
 
+
+    if (showAddShared) {
+        var title by remember { mutableStateOf("") }
+        var shareText by remember { mutableStateOf("500") }
+        var currency by remember { mutableStateOf("SAR") }
+        var emailsText by remember {
+            mutableStateOf(currentUserEmail.lowercase())
+        }
+        AlertDialog(
+            onDismissRequest = { showAddShared = false },
+            title = { Text("جمعية مشتركة جديدة", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "أضف بريد كل عضو (بريده في حساب Google). سيراها جميع الأعضاء ويشاهدون تحليل الجميع: من دفع، من استلم، والدور القادم.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("اسم الجمعية") })
+                    OutlinedTextField(
+                        value = shareText,
+                        onValueChange = { shareText = it },
+                        label = { Text("السهم الشهري") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CurrencyUtils.supportedCurrencies.forEach { c ->
+                            FilterChip(selected = currency == c, onClick = { currency = c }, label = { Text(c) })
+                        }
+                    }
+                    OutlinedTextField(
+                        value = emailsText,
+                        onValueChange = { emailsText = it },
+                        label = { Text("بريد الأعضاء (سطر أو فاصلة بين كل بريد)") },
+                        minLines = 3
+                    )
+                    Text(
+                        "مطلوب عنوان الجمعية، سهم شهري أكبر من صفر، وبريدان على الأقل (حتى 60 عضواً). سيُضاف بريدك تلقائياً.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val share = shareText.toDoubleOrNull() ?: 0.0
+                    val emails = emailsText
+                        .split(',', '،', '\n', ';')
+                        .map { it.trim().lowercase() }
+                        .filter { it.contains('@') }
+                        .distinct()
+                        .take(60)
+                        .toMutableList()
+                    if (currentUserEmail.isNotBlank() && !emails.contains(currentUserEmail.lowercase())) {
+                        emails.add(0, currentUserEmail.lowercase())
+                    }
+                    while (emails.size > 60) {
+                        emails.removeAt(emails.lastIndex)
+                    }
+                    if (title.isNotBlank() && share > 0.0 && emails.size in 2..60) {
+                        val members = emails.mapIndexed { index, email ->
+                            SharedJamiyaMember(
+                                name = email.substringBefore('@'),
+                                email = email,
+                                isOwner = email.equals(currentUserEmail, ignoreCase = true),
+                                turnOrder = index + 1
+                            )
+                        }
+                        onCreateSharedJamiya(
+                            SharedJamiya(
+                                ownerName = currentUserEmail.substringBefore('@').ifBlank { "عضو توفير" },
+                                title = title.trim(),
+                                monthlyShare = share,
+                                currency = currency,
+                                totalMembers = emails.size,
+                                memberEmails = emails
+                            ),
+                            members
+                        )
+                        showAddShared = false
+                    }
+                }) { Text("إنشاء ومشاركة") }
+            },
+            dismissButton = { TextButton(onClick = { showAddShared = false }) { Text("إلغاء") } }
+        )
+    }
+
+    if (addMemberToJamiya != null) {
+        val j = addMemberToJamiya!!
+        var name by remember { mutableStateOf("") }
+        var email by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { addMemberToJamiya = null },
+            title = { Text("إضافة عضو إلى ${j.title}", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "سيتمكن العضو من رؤية الجمعية وتحليل جميع الأعضاء بعد تسجيل الدخول بنفس البريد.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("اسم العضو") })
+                    OutlinedTextField(
+                        value = email,
+                        onValueChange = { email = it.trim() },
+                        label = { Text("البريد الإلكتروني في Google") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (email.contains('@')) {
+                        onAddSharedMember(
+                            j.id,
+                            SharedJamiyaMember(
+                                jamiyaId = j.id,
+                                name = name.trim().ifBlank { email.substringBefore('@') },
+                                email = email.lowercase(),
+                                turnOrder = j.memberEmails.size + 1
+                            )
+                        )
+                        addMemberToJamiya = null
+                    }
+                }) { Text("إضافة") }
+            },
+            dismissButton = { TextButton(onClick = { addMemberToJamiya = null }) { Text("إلغاء") } }
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -240,7 +395,13 @@ fun DebtsJamiyaScreen(
                 Text("السلف والديون والجمعية", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
             Button(
-                onClick = { if (tabIndex == 0) showAddDebt = true else showAddJamiya = true },
+                onClick = {
+                    when (tabIndex) {
+                        0 -> showAddDebt = true
+                        1 -> showAddJamiya = true
+                        else -> showAddShared = true
+                    }
+                },
                 shape = RoundedCornerShape(14.dp)
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -250,7 +411,8 @@ fun DebtsJamiyaScreen(
 
         TabRow(selectedTabIndex = tabIndex) {
             Tab(selected = tabIndex == 0, onClick = { tabIndex = 0 }, text = { Text("السُلف والديون") })
-            Tab(selected = tabIndex == 1, onClick = { tabIndex = 1 }, text = { Text("تتبع الجمعية") })
+            Tab(selected = tabIndex == 1, onClick = { tabIndex = 1 }, text = { Text("جمعيتي") })
+            Tab(selected = tabIndex == 2, onClick = { tabIndex = 2 }, text = { Text("جمعية مشتركة") })
         }
 
         LazyColumn(
@@ -327,11 +489,25 @@ fun DebtsJamiyaScreen(
                                         }
                                     }
                                 }
+                                OutlinedButton(
+                                    onClick = {
+                                        onExportDebtStatement(
+                                            debt.personName,
+                                            debts.filter { it.personName.equals(debt.personName, ignoreCase = true) }
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text("تصدير كشف حساب PDF")
+                                }
                             }
                         }
                     }
                 }
-            } else {
+            } else if (tabIndex == 1) {
                 if (jamiyas.isEmpty()) {
                     item {
                         TawfeerEmptyState(
@@ -392,6 +568,183 @@ fun DebtsJamiyaScreen(
                                             ) { Text("تم استلام القبض") }
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                if (sharedJamiyas.isEmpty()) {
+                    item {
+                        TawfeerEmptyState(
+                            icon = Icons.Rounded.Groups,
+                            title = "لا توجد جمعيات مشتركة",
+                            subtitle = "أنشئ جمعية وأضف أعضاءها ببريدهم الإلكتروني. سيرى الجميع تحليل الجميع: من دفع، من استلم، والدور القادم.",
+                            actionLabel = "إنشاء جمعية مشتركة",
+                            onAction = { showAddShared = true }
+                        )
+                    }
+                } else {
+                    items(sharedJamiyas, key = { it.id }) { j ->
+                        val membersFlow = remember(j.id) { onLoadSharedMembers(j.id) }
+                        val members by membersFlow.collectAsState(initial = emptyList())
+                        val isOwner = j.ownerUid == currentUid
+                        val myMember = members.firstOrNull {
+                            it.email.equals(currentUserEmail, ignoreCase = true)
+                        }
+                        val totalExpected = j.monthlyShare * members.size.coerceAtLeast(1)
+                        val totalCollected = j.monthlyShare * members.sumOf { it.paidMonths }
+                        val paidMembers = members.count { it.paidMonths > 0 }
+                        val nextTurnMember = members
+                            .filter { !it.payoutReceived }
+                            .minByOrNull { it.turnOrder }
+                        val ratio = (totalCollected / totalExpected.coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f)
+
+                        TawfeerCard {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(j.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            "أنشأها ${j.ownerName} • ${members.size} أعضاء",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (isOwner) {
+                                        IconButton(onClick = { onDeleteSharedJamiya(j.id) }) {
+                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف الجمعية")
+                                        }
+                                    }
+                                }
+
+                                Text(
+                                    "السهم الشهري: ${CurrencyUtils.formatAmount(j.monthlyShare, j.currency)} • " +
+                                        "المتوقع الكلي: ${CurrencyUtils.formatAmount(totalExpected, j.currency)}",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                LinearProgressIndicator(
+                                    progress = { ratio },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(CircleShape)
+                                )
+                                Text(
+                                    "تم جمع: ${CurrencyUtils.formatAmount(totalCollected, j.currency)} • " +
+                                        "دفعوا: $paidMembers/${members.count()} • " +
+                                        "الدور القادم: ${nextTurnMember?.name ?: "اكتملت الأدوار"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text("تحليل الجميع (يظهر لكل الأعضاء)", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                                        members.forEach { member ->
+                                            val canEdit = isOwner || member.email.equals(currentUserEmail, ignoreCase = true)
+                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            "${member.name}${if (member.isOwner) " (المنشئ)" else ""}",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            fontWeight = FontWeight.SemiBold
+                                                        )
+                                                        Text(
+                                                            "${member.email} • الدور ${member.turnOrder} • دفع ${member.paidMonths}/${j.totalMembers} • ${if (member.payoutReceived) "استلم القبض" else "لم يقبض" }",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                    if (isOwner) {
+                                                        IconButton(
+                                                            onClick = { onRemoveSharedMember(j.id, member) },
+                                                            enabled = members.size > 2 &&
+                                                                !member.email.equals(currentUserEmail, ignoreCase = true),
+                                                            modifier = Modifier.size(26.dp)
+                                                        ) {
+                                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف العضو", modifier = Modifier.size(15.dp))
+                                                        }
+                                                    }
+                                                }
+                                                if (canEdit) {
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        OutlinedButton(
+                                                            onClick = { onMarkSharedPaid(j.id, member) },
+                                                            enabled = member.paidMonths < j.totalMembers,
+                                                            shape = RoundedCornerShape(10.dp),
+                                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                                        ) {
+                                                            Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                            Spacer(modifier = Modifier.width(4.dp))
+                                                            Text("تسجيل قسط", style = MaterialTheme.typography.labelSmall)
+                                                        }
+                                                        OutlinedButton(
+                                                            onClick = { onToggleSharedPayout(j.id, member, !member.payoutReceived) },
+                                                            shape = RoundedCornerShape(10.dp),
+                                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                                        ) {
+                                                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                            Spacer(modifier = Modifier.width(4.dp))
+                                                            Text(
+                                                                if (member.payoutReceived) "إلغاء القبض" else "تم القبض",
+                                                                style = MaterialTheme.typography.labelSmall
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (isOwner) {
+                                    OutlinedButton(
+                                        onClick = { addMemberToJamiya = j },
+                                        enabled = members.size < 60,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text("إضافة عضو")
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = { onExportSharedJamiya(j, members) },
+                                    enabled = members.isNotEmpty(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text("تصدير كشف الجمعية (PDF)")
+                                }
+                                if (myMember == null) {
+                                    Text(
+                                        "أنت لست عضواً مسجلاً في هذه الجمعية بعد.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = semantic.warning
+                                    )
                                 }
                             }
                         }

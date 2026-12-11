@@ -90,7 +90,7 @@ service cloud.firestore {
              data.note is string && data.note.size() <= 300 &&
              data.source in ['MANUAL', 'AUTO_NOTIFICATION', 'VOICE', 'OCR', 'AI_CHAT', 'CLIPBOARD'] &&
              data.providerName is string && data.providerName.size() <= 50 &&
-             (!('attachmentRef' in data) || (data.attachmentRef is string && data.attachmentRef.size() <= 250)) &&
+             (!('attachmentRef' in data) || (data.attachmentRef is string && data.attachmentRef.size() <= 2000)) &&
              (!('syncState' in data) || data.syncState in ['SYNCED', 'PENDING', 'FAILED']) &&
              (!('idempotencyKey' in data) || (data.idempotencyKey is string && data.idempotencyKey.size() >= 1 && data.idempotencyKey.size() <= 128)) &&
              (!('parentTransactionId' in data) || (data.parentTransactionId is string && data.parentTransactionId.size() >= 1 && data.parentTransactionId.size() <= 128)) &&
@@ -213,6 +213,55 @@ service cloud.firestore {
              data.note is string && data.note.size() <= 200 &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDebtPayment(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.debtId is string && data.debtId.size() >= 1 && data.debtId.size() <= 128 &&
+             data.amount is number && data.amount > 0 &&
+             data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 5 &&
+             data.note is string && data.note.size() <= 200 &&
+             data.paidAtMillis is int && data.paidAtMillis > 0 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidSharedJamiya(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.monthlyShare is number && data.monthlyShare > 0 &&
+             data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 5 &&
+             data.totalMembers is int && data.totalMembers >= 2 && data.totalMembers <= 60 &&
+             data.memberEmails is list && data.memberEmails.size() >= 2 && data.memberEmails.size() <= 60 &&
+             data.memberEmails[0] is string &&
+             data.status in ['ACTIVE', 'COMPLETED'] &&
+             data.note is string && data.note.size() <= 200 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSharedJamiyaMember(data) {
+      return data.jamiyaId is string && data.jamiyaId.size() >= 1 && data.jamiyaId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+             data.uid is string && data.uid.size() <= 128 &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.turnOrder is int && data.turnOrder >= 1 && data.turnOrder <= 60 &&
+             data.paidMonths is int && data.paidMonths >= 0 && data.paidMonths <= 60 &&
+             data.payoutReceived is bool &&
+             data.isOwner is bool &&
+             data.accessEmails is list && data.accessEmails.size() <= 60 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isSharedJamiyaOwner(jamiyaId) {
+      return isSignedIn() &&
+             get(/databases/$(database)/documents/shared_jamiyas/$(jamiyaId)).data.ownerUid == request.auth.uid;
+    }
+
+    function authEmailLower() {
+      return request.auth.token.email != null ? request.auth.token.email.lower() : '';
     }
 
     function isValidParser(data, userId) {
@@ -415,6 +464,20 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['personName', 'personPhone', 'direction', 'amount', 'paidAmount', 'currency', 'dueDateMillis', 'status', 'note', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(debtId);
+
+        // سجل دفعات الدين (يُستخدم في كشف حساب الشخص)
+        match /payments/{paymentId} {
+          allow get: if isOwner(userId) && isValidId(paymentId);
+          allow list: if isOwner(userId);
+
+          allow create: if isOwner(userId) &&
+                           isValidId(paymentId) &&
+                           incoming().keys().hasAll(['userId', 'debtId', 'amount', 'currency', 'note', 'paidAtMillis', 'createdAt']) &&
+                           incoming().keys().hasOnly(['userId', 'debtId', 'amount', 'currency', 'note', 'paidAtMillis', 'createdAt']) &&
+                           isValidDebtPayment(incoming(), userId);
+
+          allow update, delete: if false;
+        }
       }
 
       match /jamiyas/{jamiyaId} {
@@ -479,6 +542,71 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['providerName', 'countryCode', 'packageName', 'regexPattern', 'defaultType', 'defaultCurrency', 'enabled', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(parserId);
+      }
+    }
+
+    // ─────────────────────────────────────────────────────────────────
+    // الجمعيات المشتركة بين المستخدمين
+    // كل عضو يرى الجمعية ويشاهد تحليل جميع الأعضاء (من دفع، من استلم، الدور).
+    // ─────────────────────────────────────────────────────────────────
+    match /shared_jamiyas/{jamiyaId} {
+      allow get, list: if isSignedIn() &&
+                          isValidId(jamiyaId) &&
+                          request.auth.token.email != null &&
+                          authEmailLower() in resource.data.memberEmails;
+
+      allow create: if isSignedIn() &&
+                       isValidId(jamiyaId) &&
+                       request.auth.token.email != null &&
+                       incoming().keys().hasAll(['ownerUid', 'ownerName', 'title', 'monthlyShare', 'currency', 'totalMembers', 'memberEmails', 'status', 'note', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'ownerName', 'title', 'monthlyShare', 'currency', 'totalMembers', 'memberEmails', 'status', 'note', 'createdAt', 'updatedAt']) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       authEmailLower() in incoming().memberEmails &&
+                       isValidSharedJamiya(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(jamiyaId) &&
+                       existing().ownerUid == request.auth.uid &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidSharedJamiya(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'title', 'monthlyShare', 'currency', 'totalMembers', 'memberEmails', 'status', 'note', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(jamiyaId) && existing().ownerUid == request.auth.uid;
+
+      match /members/{memberId} {
+        allow get: if isSignedIn() &&
+                      isValidId(memberId) &&
+                      request.auth.token.email != null &&
+                      authEmailLower() in resource.data.accessEmails;
+
+        allow list: if isSignedIn() &&
+                       request.auth.token.email != null &&
+                       authEmailLower() in resource.data.accessEmails;
+
+        allow create: if isSignedIn() &&
+                         isValidId(memberId) &&
+                         isSharedJamiyaOwner(jamiyaId) &&
+                         incoming().ownerUid == request.auth.uid &&
+                         incoming().keys().hasAll(['jamiyaId', 'name', 'email', 'uid', 'ownerUid', 'turnOrder', 'paidMonths', 'payoutReceived', 'isOwner', 'accessEmails', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['jamiyaId', 'name', 'email', 'uid', 'ownerUid', 'turnOrder', 'paidMonths', 'payoutReceived', 'isOwner', 'accessEmails', 'createdAt', 'updatedAt']) &&
+                         incoming().jamiyaId == jamiyaId &&
+                         isValidSharedJamiyaMember(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(memberId) &&
+                         isValidSharedJamiyaMember(incoming()) &&
+                         incoming().jamiyaId == existing().jamiyaId &&
+                         incoming().email == existing().email &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           existing().ownerUid == request.auth.uid ||
+                           (request.auth.token.email != null &&
+                             authEmailLower() == existing().email &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'paidMonths', 'payoutReceived', 'name', 'updatedAt']))
+                         );
+
+        allow delete: if isSignedIn() && isValidId(memberId) && existing().ownerUid == request.auth.uid;
       }
     }
   }

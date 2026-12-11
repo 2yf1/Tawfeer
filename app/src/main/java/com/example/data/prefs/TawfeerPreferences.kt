@@ -10,6 +10,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.ExchangeRatesState
 import com.example.data.model.YerRegion
+import com.example.data.model.safeEnum
+import com.example.ui.theme.TawfeerPaletteId
 import com.example.ui.theme.ThemePreference
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -20,6 +22,7 @@ class TawfeerPreferences(private val context: Context) {
 
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val PALETTE_ID = stringPreferencesKey("brand_palette_id")
         val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         val PIN_CODE = stringPreferencesKey("pin_code")
         val ONBOARDING_SEEN = booleanPreferencesKey("onboarding_seen")
@@ -40,6 +43,10 @@ class TawfeerPreferences(private val context: Context) {
             ThemePreference.DARK.name -> ThemePreference.DARK
             else -> ThemePreference.SYSTEM
         }
+    }
+
+    val paletteId: Flow<TawfeerPaletteId> = context.tawfeerDataStore.data.map { prefs ->
+        safeEnum(prefs[Keys.PALETTE_ID], TawfeerPaletteId.BANKING_NAVY)
     }
 
     val appLockEnabled: Flow<Boolean> = context.tawfeerDataStore.data.map { it[Keys.APP_LOCK_ENABLED] ?: false }
@@ -63,6 +70,10 @@ class TawfeerPreferences(private val context: Context) {
 
     suspend fun setThemePreference(theme: ThemePreference) {
         context.tawfeerDataStore.edit { it[Keys.THEME_MODE] = theme.name }
+    }
+
+    suspend fun setPaletteId(paletteId: TawfeerPaletteId) {
+        context.tawfeerDataStore.edit { it[Keys.PALETTE_ID] = paletteId.name }
     }
 
     suspend fun setAppLock(enabled: Boolean, pin: String? = null) {

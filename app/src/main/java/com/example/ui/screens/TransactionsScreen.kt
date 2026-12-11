@@ -45,6 +45,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -59,6 +62,8 @@ import com.example.domain.money.MoneyMath
 import com.example.ui.components.TawfeerEmptyState
 import com.example.ui.components.TawfeerSkeletonCard
 import com.example.ui.viewmodel.UiState
+import coil.compose.AsyncImage
+import java.io.File
 
 @Composable
 fun TransactionsScreen(
@@ -69,6 +74,7 @@ fun TransactionsScreen(
     onRefundTransaction: (FinancialTransaction, Long, String) -> Unit,
     onOpenQuickAdd: () -> Unit
 ) {
+    val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
     var selectedTypeFilter by remember { mutableStateOf<TransactionType?>(null) }
     var selectedStatusFilter by remember { mutableStateOf<TransactionStatus?>(null) }
@@ -106,6 +112,21 @@ fun TransactionsScreen(
                     Text("التصنيف: ${tx.category}")
                     Text("الحساب: ${tx.providerName}")
                     if (tx.note.isNotBlank()) Text("ملاحظة: ${tx.note}")
+                    val receiptRefs = com.example.utils.ReceiptStorage.refs(tx.attachmentRef)
+                    if (receiptRefs.isNotEmpty()) {
+                        Text("صور الفواتير المحفوظة (${receiptRefs.size}):", fontWeight = FontWeight.Bold)
+                        receiptRefs.forEachIndexed { index, path ->
+                            AsyncImage(
+                                model = File(path),
+                                contentDescription = "صورة الفاتورة ${index + 1}",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(220.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                            )
+                        }
+                    }
 
                     if (matchingLogs.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(6.dp))

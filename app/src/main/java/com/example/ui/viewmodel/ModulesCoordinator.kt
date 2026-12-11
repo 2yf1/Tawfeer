@@ -7,6 +7,8 @@ import com.example.data.model.JamiyaRecord
 import com.example.data.model.ParserRule
 import com.example.data.model.PreciousAsset
 import com.example.data.model.SavingsGoal
+import com.example.data.model.SharedJamiya
+import com.example.data.model.SharedJamiyaMember
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -101,6 +103,55 @@ class ModulesCoordinator(
 
     fun deleteAsset(id: String) {
         scope.launch { repository.deleteAsset(id) }
+    }
+
+    // --- الجمعيات المشتركة ---
+    fun createSharedJamiya(jamiya: SharedJamiya, members: List<SharedJamiyaMember>) {
+        scope.launch {
+            repository.createSharedJamiya(jamiya, members)
+                .onSuccess { onBanner("تم إنشاء الجمعية المشتركة ومشاركتها مع الأعضاء") }
+                .onFailure { onBanner(it.localizedMessage ?: "تعذر إنشاء الجمعية المشتركة") }
+        }
+    }
+
+    fun addSharedJamiyaMember(jamiyaId: String, member: SharedJamiyaMember) {
+        scope.launch {
+            repository.addSharedJamiyaMember(jamiyaId, member)
+                .onSuccess { onBanner("تمت إضافة العضو إلى الجمعية") }
+                .onFailure { onBanner(it.localizedMessage ?: "تعذر إضافة العضو") }
+        }
+    }
+
+    fun removeSharedJamiyaMember(jamiyaId: String, member: SharedJamiyaMember) {
+        scope.launch {
+            repository.removeSharedJamiyaMember(jamiyaId, member)
+                .onSuccess { onBanner("تم حذف العضو من الجمعية") }
+                .onFailure { onBanner(it.localizedMessage ?: "تعذر حذف العضو") }
+        }
+    }
+
+    fun markSharedJamiyaMemberPaid(jamiyaId: String, member: SharedJamiyaMember) {
+        scope.launch {
+            repository.markSharedJamiyaMemberPaid(jamiyaId, member)
+                .onSuccess { onBanner("تم تسجيل قسط ${member.name}") }
+                .onFailure { onBanner(it.localizedMessage ?: "تعذر تسجيل القسط") }
+        }
+    }
+
+    fun setSharedJamiyaPayout(jamiyaId: String, member: SharedJamiyaMember, received: Boolean) {
+        scope.launch {
+            repository.setSharedJamiyaPayoutReceived(jamiyaId, member, received)
+                .onSuccess { onBanner(if (received) "تم تسجيل استلام ${member.name} للقبض" else "تم إلغاء استلام القبض") }
+                .onFailure { onBanner(it.localizedMessage ?: "تعذر تحديث حالة القبض") }
+        }
+    }
+
+    fun deleteSharedJamiya(jamiyaId: String) {
+        scope.launch {
+            repository.deleteSharedJamiya(jamiyaId)
+                .onSuccess { onBanner("تم حذف الجمعية المشتركة") }
+                .onFailure { onBanner(it.localizedMessage ?: "تعذر حذف الجمعية") }
+        }
     }
 
     fun addParserRule(rule: ParserRule) {

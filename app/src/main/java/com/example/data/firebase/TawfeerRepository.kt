@@ -6,6 +6,7 @@ import com.example.R
 import com.example.data.model.AccountType
 import com.example.data.model.AuditAction
 import com.example.data.model.Budget
+import com.example.data.model.DebtPayment
 import com.example.data.model.DebtRecord
 import com.example.data.model.DebtStatus
 import com.example.data.model.ExchangeRatesState
@@ -19,6 +20,8 @@ import com.example.data.model.LedgerReason
 import com.example.data.model.ParserRule
 import com.example.data.model.PreciousAsset
 import com.example.data.model.SavingsGoal
+import com.example.data.model.SharedJamiya
+import com.example.data.model.SharedJamiyaMember
 import com.example.data.model.SyncState
 import com.example.data.model.TransactionAuditLog
 import com.example.data.model.TransactionStatus
@@ -45,6 +48,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
@@ -346,6 +350,15 @@ class TawfeerRepository(
             handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
         }
+    }
+
+    suspend fun getTransactionById(transactionId: String): FinancialTransaction? {
+        if (transactionId.isBlank()) return null
+        return runCatching {
+            val uid = requireUserId()
+            userDoc(uid).collection("transactions").document(transactionId).get().await()
+                .toObject(FinancialTransaction::class.java)
+        }.getOrNull()
     }
 
     /**
@@ -1203,18 +1216,57 @@ class TawfeerRepository(
             val newStatus = if (newPaid >= debt.amount) DebtStatus.SETTLED.name else DebtStatus.ACTIVE.name
             val ref = userDoc(uid).collection("debts").document(debt.id)
             docPath = ref.path
-            ref.update(
-                mapOf(
-                    "paidAmount" to newPaid,
-                    "status" to newStatus,
-                    "updatedAt" to FieldValue.serverTimestamp()
+            val paidNow = (newPaid - debt.paidAmount).coerceAtLeast(0.0)
+            db.runBatch { batch ->
+                batch.update(
+                    ref,
+                    mapOf(
+                        "paidAmount" to newPaid,
+                        "status" to newStatus,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            ).await()
+                if (paidNow > 0.0) {
+                    val paymentRef = ref.collection("payments").document()
+                    batch.set(
+                        paymentRef,
+                        DebtPayment(
+                            debtId = debt.id,
+                            userId = uid,
+                            amount = paidNow,
+                            currency = debt.currency,
+                            note = "سداد مسجل من التطبيق"
+                        ).toCreateMap() + mapOf("createdAt" to FieldValue.serverTimestamp())
+                    )
+                }
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    /** سجل دفعات دين معيّن، يُستخدم في كشف حساب الشخص PDF. */
+    suspend fun getDebtPayments(debtId: String): Result<List<DebtPayment>> {
+        val docPath = "users/debts/$debtId/payments"
+        return try {
+            val uid = requireUserId()
+            val snapshot = userDoc(uid).collection("debts").document(debtId)
+                .collection("payments")
+                .orderBy("paidAtMillis", Query.Direction.ASCENDING)
+                .get()
+                .await()
+            val payments = snapshot.documents.mapNotNull { doc ->
+                doc.toObject(DebtPayment::class.java)?.copy(id = doc.id)
+            }
+            Result.success(payments)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, docPath)
             Result.failure(e)
         }
     }
@@ -1285,6 +1337,268 @@ class TawfeerRepository(
             val ref = userDoc(uid).collection("jamiyas").document(jamiyaId)
             docPath = ref.path
             ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────
+    // الجمعيات المشتركة بين المستخدمين (تظهر للجميع ويشاهد الجميع تحليلها)
+    // ─────────────────────────────────────────────────────────────────────
+
+    private fun currentEmail(): String =
+        auth.currentUser?.email?.trim()?.lowercase().orEmpty()
+
+    fun observeSharedJamiyas(email: String): Flow<List<SharedJamiya>> {
+        val normalized = email.trim().lowercase()
+        if (normalized.isBlank()) return flowOf(emptyList())
+        return db.collection("shared_jamiyas")
+            .whereArrayContains("memberEmails", normalized)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(SharedJamiya::class.java)
+                    .sortedByDescending { it.updatedAt?.seconds ?: 0L }
+            }
+            .catch { error -> throw error }
+    }
+
+    fun observeSharedJamiyaMembers(jamiyaId: String): Flow<List<SharedJamiyaMember>> {
+        val email = currentEmail()
+        if (jamiyaId.isBlank() || email.isBlank()) return flowOf(emptyList())
+        return db.collection("shared_jamiyas").document(jamiyaId)
+            .collection("members")
+            .whereArrayContains("accessEmails", email)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(SharedJamiyaMember::class.java)
+                    .sortedBy { it.turnOrder }
+            }
+            .catch { error -> throw error }
+    }
+
+    suspend fun createSharedJamiya(
+        jamiya: SharedJamiya,
+        members: List<SharedJamiyaMember>
+    ): Result<String> {
+        var docPath = "shared_jamiyas"
+        return try {
+            val uid = requireUserId()
+            val email = currentEmail()
+            require(email.isNotBlank()) { "يتطلب حساب Google يحتوي بريداً إلكترونياً لدعوة الأعضاء." }
+            require(jamiya.title.isNotBlank() && jamiya.monthlyShare > 0.0)
+            val ref = db.collection("shared_jamiyas").document()
+            docPath = ref.path
+            val normalizedEmails = (listOf(email) + jamiya.memberEmails + members.map { it.email })
+                .map { it.trim().lowercase() }
+                .filter { it.contains('@') }
+                .distinct()
+                .take(60)
+            require(normalizedEmails.size >= 2) { "أضف عضواً واحداً على الأقل غيرك (بريدين إجمالاً)." }
+            val cleanMembers = members
+                .map { it.copy(email = it.email.lowercase(), accessEmails = normalizedEmails, ownerUid = uid) }
+                .filter { it.email.contains('@') && it.email in normalizedEmails }
+                .distinctBy { it.email }
+            require(cleanMembers.any { it.email == email }) { "يجب أن تكون أنت أحد أعضاء الجمعية." }
+
+            // المرحلة 1: إنشاء وثيقة الجمعية (حتى تتحقق قواعد الأمان من الملكية).
+            ref.set(
+                jamiya.copy(
+                    ownerUid = uid,
+                    memberEmails = normalizedEmails,
+                    totalMembers = normalizedEmails.size.coerceAtLeast(jamiya.totalMembers),
+                    createdAt = null,
+                    updatedAt = null
+                ).toCreateMap()
+            ).await()
+
+            // المرحلة 2: إضافة الأعضاء؛ وعند الفشل تُحذف الجمعية لتفادي بقائها بلا أعضاء.
+            try {
+                db.runBatch { batch ->
+                    cleanMembers.forEach { member ->
+                        val memberRef = ref.collection("members").document()
+                        batch.set(
+                            memberRef,
+                            member.copy(jamiyaId = ref.id).toCreateMap()
+                        )
+                    }
+                }.await()
+            } catch (memberError: Exception) {
+                runCatching { ref.delete().await() }
+                throw memberError
+            }
+            Result.success(ref.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addSharedJamiyaMember(
+        jamiyaId: String,
+        member: SharedJamiyaMember
+    ): Result<Unit> {
+        var docPath = "shared_jamiyas/$jamiyaId/members"
+        return try {
+            requireUserId()
+            val email = member.email.trim().lowercase()
+            require(email.contains('@')) { "أدخل بريداً إلكترونياً صحيحاً للعضو." }
+            val jamiyaRef = db.collection("shared_jamiyas").document(jamiyaId)
+            val memberRef = jamiyaRef.collection("members").document()
+            docPath = memberRef.path
+            val existingMembers = jamiyaRef.collection("members")
+                .whereArrayContains("accessEmails", currentEmail())
+                .get().await()
+            val existingObjects = existingMembers.documents.mapNotNull {
+                it.toObject(SharedJamiyaMember::class.java)
+            }
+            val existingEmails = existingObjects.map { it.email.lowercase() }
+            require(email !in existingEmails) { "هذا البريد مضاف مسبقاً إلى الجمعية." }
+            val nextTurn = ((existingObjects.maxOfOrNull { it.turnOrder } ?: 0) + 1).coerceAtMost(60)
+            val allEmails = (existingEmails + email).distinct()
+            val newTotal = allEmails.size.coerceIn(2, 60)
+            db.runBatch { batch ->
+                batch.update(
+                    jamiyaRef,
+                    mapOf(
+                        "memberEmails" to FieldValue.arrayUnion(email),
+                        "totalMembers" to newTotal,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                existingMembers.documents.forEach { doc ->
+                    batch.update(doc.reference, "accessEmails", FieldValue.arrayUnion(email))
+                }
+                batch.set(
+                    memberRef,
+                    member.copy(
+                        jamiyaId = jamiyaId,
+                        email = email,
+                        turnOrder = nextTurn,
+                        accessEmails = allEmails,
+                        ownerUid = requireUserId()
+                    ).toCreateMap()
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun removeSharedJamiyaMember(
+        jamiyaId: String,
+        member: SharedJamiyaMember
+    ): Result<Unit> {
+        var docPath = "shared_jamiyas/$jamiyaId/members/${member.id}"
+        return try {
+            requireUserId()
+            require(member.id.isNotBlank()) { "العضو غير محدد" }
+            val jamiyaRef = db.collection("shared_jamiyas").document(jamiyaId)
+            docPath = jamiyaRef.collection("members").document(member.id).path
+            val remaining = jamiyaRef.collection("members")
+                .whereArrayContains("accessEmails", currentEmail())
+                .get().await()
+                .documents
+                .filter { it.id != member.id }
+            require(remaining.size >= 2) { "لا يمكن حذف عضو: يجب أن يبقى عضوان على الأقل." }
+            require(!member.email.equals(currentEmail(), ignoreCase = true)) { "لا يمكنك حذف نفسك من الجمعية." }
+            db.runBatch { batch ->
+                batch.update(
+                    jamiyaRef,
+                    mapOf(
+                        "memberEmails" to FieldValue.arrayRemove(member.email.lowercase()),
+                        "totalMembers" to remaining.size.coerceIn(2, 60),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                remaining.forEach { doc ->
+                    batch.update(doc.reference, "accessEmails", FieldValue.arrayRemove(member.email.lowercase()))
+                }
+                batch.delete(jamiyaRef.collection("members").document(member.id))
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markSharedJamiyaMemberPaid(
+        jamiyaId: String,
+        member: SharedJamiyaMember,
+        markPayoutReceived: Boolean? = null
+    ): Result<Unit> {
+        val docPath = "shared_jamiyas/$jamiyaId/members/${member.id}"
+        return try {
+            requireUserId()
+            val update = mutableMapOf<String, Any>(
+                "paidMonths" to (member.paidMonths + 1).coerceAtLeast(0),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            markPayoutReceived?.let { update["payoutReceived"] = it }
+            db.collection("shared_jamiyas").document(jamiyaId)
+                .collection("members").document(member.id)
+                .update(update)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setSharedJamiyaPayoutReceived(
+        jamiyaId: String,
+        member: SharedJamiyaMember,
+        received: Boolean
+    ): Result<Unit> {
+        val docPath = "shared_jamiyas/$jamiyaId/members/${member.id}"
+        return try {
+            requireUserId()
+            db.collection("shared_jamiyas").document(jamiyaId)
+                .collection("members").document(member.id)
+                .update(
+                    mapOf(
+                        "payoutReceived" to received,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSharedJamiya(jamiyaId: String): Result<Unit> {
+        val docPath = "shared_jamiyas/$jamiyaId"
+        return try {
+            requireUserId()
+            val jamiyaRef = db.collection("shared_jamiyas").document(jamiyaId)
+            val members = jamiyaRef.collection("members")
+                .whereArrayContains("accessEmails", currentEmail())
+                .get().await()
+                .documents
+            db.runBatch { batch ->
+                members.forEach { batch.delete(it.reference) }
+                batch.delete(jamiyaRef)
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

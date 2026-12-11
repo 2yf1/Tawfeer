@@ -36,6 +36,8 @@ import androidx.compose.material.icons.rounded.Diamond
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsNone
+import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Savings
@@ -68,10 +70,11 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.Budget
-import com.example.data.model.DetectedNotificationEvent
 import com.example.data.model.ExchangeRatesState
 import com.example.data.model.FinancialAccount
 import com.example.data.model.FinancialTransaction
+import com.example.data.model.NotificationReviewStatus
+import com.example.data.model.StoredNotification
 import com.example.data.model.TransactionSource
 import com.example.data.model.TransactionStatus
 import com.example.data.model.TransactionType
@@ -95,23 +98,26 @@ fun HomeScreen(
     accountsState: UiState<List<FinancialAccount>>,
     transactionsState: UiState<List<FinancialTransaction>>,
     budgetsState: UiState<List<Budget>>,
-    pendingNotifications: List<DetectedNotificationEvent>,
+    notificationInbox: List<StoredNotification>,
+    notificationCaptureEnabled: Boolean,
+    walletSourcesCount: Int,
     onChangeDisplayCurrency: (String) -> Unit,
-    onConfirmNotification: (DetectedNotificationEvent, String) -> Unit,
-    onDismissNotification: (String) -> Unit,
+    onOpenNotifications: () -> Unit,
     onOpenAiCopilot: () -> Unit,
     onOpenAccounts: () -> Unit,
     onOpenBudgetsGoals: () -> Unit,
     onOpenDebtsJamiya: () -> Unit,
     onOpenGoldZakat: () -> Unit,
     onOpenParserEngine: () -> Unit,
+    onOpenReceiptArchive: () -> Unit,
     onOpenQuickAdd: () -> Unit,
     onOpenTransactions: () -> Unit
 ) {
     val context = LocalContext.current
     val semantic = LocalTawfeerColors.current
-    val listenerEnabled = remember(pendingNotifications) {
-        PermissionUtils.isNotificationListenerEnabled(context)
+    val listenerEnabled = remember { PermissionUtils.isNotificationListenerEnabled(context) }
+    val pendingCount = notificationInbox.count {
+        it.statusEnum() == NotificationReviewStatus.PENDING
     }
 
     val accounts = (accountsState as? UiState.Success)?.data.orEmpty()
@@ -151,8 +157,35 @@ fun HomeScreen(
                 TawfeerLogoHeader(
                     subtitle = "منطقة الصرف: ${rates.yerRegion.labelAr}"
                 )
-                Surface(
-                    onClick = onOpenAiCopilot,
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box {
+                        IconButton(
+                            onClick = onOpenNotifications,
+                            modifier = Modifier.testTag("home_notifications_bell")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.NotificationsNone,
+                                contentDescription = "مركز الإشعارات",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (pendingCount > 0) {
+                            Surface(
+                                shape = CircleShape,
+                                color = semantic.expense
+                            ) {
+                                Text(
+                                    text = if (pendingCount > 9) "9+" else pendingCount.toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                    }
+                    Surface(
+                        onClick = onOpenAiCopilot,
                     shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.primaryContainer,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
@@ -175,6 +208,7 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                     }
+                    }
                 }
             }
         }
@@ -192,9 +226,9 @@ fun HomeScreen(
                         .background(
                             Brush.linearGradient(
                                 colors = listOf(
-                                    Color(0xFF1E2614),
-                                    Color(0xFF3E4C29),
-                                    Color(0xFF728156)
+                                    semantic.heroGradientStart,
+                                    semantic.heroGradientMid,
+                                    semantic.heroGradientEnd
                                 )
                             )
                         )
@@ -209,7 +243,7 @@ fun HomeScreen(
                             Text(
                                 text = "إجمالي الرصيد المتاح",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = Color(0xFFE7F5DC).copy(alpha = 0.85f)
+                                color = semantic.heroMuted.copy(alpha = 0.9f)
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 listOf("YER", "SAR", "USD").forEach { code ->
@@ -217,13 +251,13 @@ fun HomeScreen(
                                     Surface(
                                         onClick = { onChangeDisplayCurrency(code) },
                                         shape = RoundedCornerShape(10.dp),
-                                        color = if (selected) Color(0xFFCFE189) else Color.White.copy(alpha = 0.14f)
+                                        color = if (selected) semantic.gold else Color.White.copy(alpha = 0.14f)
                                     ) {
                                         Text(
                                             text = code,
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (selected) Color(0xFF1E2614) else Color.White,
+                                            color = if (selected) semantic.heroGradientStart else Color.White,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                         )
                                     }
@@ -234,7 +268,7 @@ fun HomeScreen(
                         AnimatedBalanceText(
                             targetAmount = totalBalance,
                             currency = displayCurrency,
-                            color = Color.White
+                            color = semantic.heroContent
                         )
 
                         Row(
@@ -254,20 +288,20 @@ fun HomeScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.ArrowDownward,
                                         contentDescription = null,
-                                        tint = Color(0xFF81C784),
+                                        tint = semantic.income,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Column {
                                         Text(
                                             text = "الدخل",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = Color(0xFFE7F5DC).copy(alpha = 0.8f)
+                                            color = semantic.heroMuted.copy(alpha = 0.85f)
                                         )
                                         Text(
                                             text = CurrencyUtils.formatAmount(totalIncome, displayCurrency),
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color.White,
+                                            color = semantic.heroContent,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -288,20 +322,20 @@ fun HomeScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.ArrowUpward,
                                         contentDescription = null,
-                                        tint = Color(0xFFE57373),
+                                        tint = semantic.expense,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Column {
                                         Text(
                                             text = "المصروفات",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = Color(0xFFE7F5DC).copy(alpha = 0.8f)
+                                            color = semantic.heroMuted.copy(alpha = 0.85f)
                                         )
                                         Text(
                                             text = CurrencyUtils.formatAmount(totalExpense, displayCurrency),
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color.White,
+                                            color = semantic.heroContent,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -314,118 +348,66 @@ fun HomeScreen(
             }
         }
 
-        // Auto-tracking Status Banner or Pending Notifications Queue
+        // مركز الإشعارات — استعراض سريع (بدون مفتاح تشغيل/إيقاف هنا)
         item {
-            if (pendingNotifications.isNotEmpty()) {
-                val first = pendingNotifications.first()
-                val fallbackAccountId = accounts.firstOrNull {
-                    it.provider.equals(first.parsed.providerName.substringBefore(" "), ignoreCase = true) ||
-                        first.parsed.providerName.contains(it.name, ignoreCase = true)
-                }?.id ?: accounts.firstOrNull()?.id.orEmpty()
-
-                TawfeerCard {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+            Surface(
+                onClick = onOpenNotifications,
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, semantic.cardBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("home_notifications_card")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (pendingCount > 0) semantic.warning.copy(alpha = 0.15f)
+                                else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                            ),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.NotificationsActive,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Text(
-                                    text = "رصد تلقائي (${pendingNotifications.size})",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            IconButton(
-                                onClick = { onDismissNotification(first.eventId) },
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(Icons.Rounded.Close, contentDescription = "تجاهل", modifier = Modifier.size(18.dp))
-                            }
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsActive,
+                            contentDescription = null,
+                            tint = if (pendingCount > 0) semantic.warning else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "${first.parsed.providerName} • ${CurrencyUtils.formatAmount(first.parsed.amount, first.parsed.currency)} (${first.parsed.categoryGuess})",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = when {
+                                pendingCount > 0 -> "لديك $pendingCount إشعار مالي بانتظار المراجعة"
+                                !notificationCaptureEnabled -> "الرصد التلقائي متوقف"
+                                walletSourcesCount == 0 -> "حدّد محافظك ليبدأ الرصد التلقائي"
+                                !listenerEnabled -> "إذن الإشعارات غير مفعّل"
+                                else -> "مركز الإشعارات"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = first.body,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Button(
-                            onClick = {
-                                if (fallbackAccountId.isNotBlank()) {
-                                    onConfirmNotification(first, fallbackAccountId)
-                                }
+                            text = when {
+                                pendingCount > 0 -> "وافق أو ارفض، وسيبقى السجل محفوظاً بالتاريخ والوقت"
+                                walletSourcesCount == 0 -> "لن يُقرأ أي إشعار عشوائي — فقط المصادر التي تختارها"
+                                else -> "كل الإشعارات السابقة محفوظة ويمكن تعديل قرارها في أي وقت"
                             },
-                            enabled = fallbackAccountId.isNotBlank(),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("اعتماد وتسجيل العملية")
-                        }
-                    }
-                }
-            } else {
-                Surface(
-                    onClick = onOpenParserEngine,
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, semantic.cardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(if (listenerEnabled) semantic.income else semantic.warning)
-                            )
-                            Column {
-                                Text(
-                                    text = if (listenerEnabled) "الرصد التلقائي لإشعارات المحافظ نشط" else "تفعيل الرصد التلقائي (جيب، ون كاش، الكريمي...)",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = if (listenerEnabled) "معالجة محلية 100% داخل الهاتف" else "اضغط لفتح محرك البنوك وتفعيل الإذن",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = "إعدادات المحرك",
-                            tint = MaterialTheme.colorScheme.primary
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronLeft,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
         }
@@ -449,6 +431,7 @@ fun HomeScreen(
                     ModuleShortcutPill("الديون والجمعية", Icons.Rounded.Groups, onOpenDebtsJamiya, "pill_debts")
                     ModuleShortcutPill("الذهب والزكاة", Icons.Rounded.Diamond, onOpenGoldZakat, "pill_gold")
                     ModuleShortcutPill("محرك البنوك", Icons.Rounded.Tune, onOpenParserEngine, "pill_parser")
+                    ModuleShortcutPill("أرشيف الفواتير", Icons.AutoMirrored.Rounded.ReceiptLong, onOpenReceiptArchive, "pill_receipts")
                 }
             }
         }
@@ -697,6 +680,13 @@ fun TransactionRowCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                     )
+                    if (!tx.attachmentRef.isNullOrBlank()) {
+                        Text(
+                            text = "📎 صورة الفاتورة محفوظة",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
 
