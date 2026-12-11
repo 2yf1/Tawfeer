@@ -587,9 +587,11 @@ private fun TawfeerAuthenticatedApp(
                 composable(ROUTE_NOTIFICATION_SOURCES, enterTransition = { slideInHorizontally(initialOffsetX = { it }, animationSpec = tween(300)) }, exitTransition = { slideOutHorizontally(targetOffsetX = { it }, animationSpec = tween(300)) }) {
                     NotificationSourcesScreen(
                         sources = walletSources,
+                        accounts = (accountsState as? UiState.Success)?.data.orEmpty(),
                         captureEnabled = notificationCaptureEnabled,
                         onToggleCapture = viewModel::setNotificationCaptureEnabled,
                         onAddSource = viewModel::addWalletSource,
+                        onUpdateSource = viewModel::updateWalletSource,
                         onRemoveSource = viewModel::removeWalletSource,
                         onToggleSource = viewModel::toggleWalletSource,
                         onBack = { navController.popBackStack() }

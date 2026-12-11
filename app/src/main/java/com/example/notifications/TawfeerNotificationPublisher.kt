@@ -57,7 +57,11 @@ object TawfeerNotificationPublisher {
         return permissionGranted && NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
-    fun publishCaptured(context: Context, item: StoredNotification) {
+    fun publishCaptured(
+        context: Context,
+        item: StoredNotification,
+        autoPosted: Boolean = false
+    ) {
         if (!canPostNotifications(context)) return
         ensureChannels(context)
 
@@ -75,7 +79,11 @@ object TawfeerNotificationPublisher {
 
         val amountText = CurrencyUtils.formatAmount(item.amount, item.currency)
         val sourceLabel = item.appLabel.ifBlank { item.providerName.ifBlank { "محفظة" } }
-        val title = "توفير • عملية مرصودة من $sourceLabel"
+        val title = if (autoPosted) {
+            "توفير • سُجّلت تلقائياً من $sourceLabel"
+        } else {
+            "توفير • عملية مرصودة من $sourceLabel"
+        }
         val body = "${item.typeEnum().labelAr} $amountText — ${item.merchant.ifBlank { item.category }}"
 
         val notification = NotificationCompat.Builder(context, CHANNEL_CAPTURE)
@@ -84,7 +92,11 @@ object TawfeerNotificationPublisher {
             .setContentText(body)
             .setStyle(
                 NotificationCompat.BigTextStyle().bigText(
-                    "$body\n\n${item.body.take(140)}\n\nاضغط للموافقة أو الرفض داخل مركز الإشعارات."
+                    if (autoPosted) {
+                        "$body\n\nتمت إضافتها إلى دفترك في الحساب المرتبط بهذا المصدر. اضغط للاطلاع أو تعديل القرار."
+                    } else {
+                        "$body\n\n${item.body.take(140)}\n\nاضغط للموافقة أو الرفض داخل مركز الإشعارات."
+                    }
                 )
             )
             .setPriority(NotificationCompat.PRIORITY_HIGH)

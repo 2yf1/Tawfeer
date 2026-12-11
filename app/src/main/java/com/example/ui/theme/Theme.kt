@@ -138,11 +138,11 @@ fun TawfeerTheme(
     val palette = TawfeerPalettes.of(paletteId)
     val colorScheme = animateScheme(if (useDark) darkScheme(palette) else lightScheme(palette))
     val semanticColors = TawfeerSemanticColors(
-        income = palette.income,
-        expense = palette.expense,
-        transfer = palette.transfer,
-        gold = palette.gold,
-        warning = palette.warning,
+        income = if (useDark) palette.incomeDark else palette.income,
+        expense = if (useDark) palette.expenseDark else palette.expense,
+        transfer = if (useDark) palette.transferDark else palette.transfer,
+        gold = if (useDark) palette.goldDark else palette.gold,
+        warning = if (useDark) palette.warningDark else palette.warning,
         cardBorder = if (useDark) palette.darkBorder else palette.lightBorder,
         mutedAccent = if (useDark) palette.darkMuted else palette.lightMuted,
         heroGradientStart = palette.heroGradientStart,

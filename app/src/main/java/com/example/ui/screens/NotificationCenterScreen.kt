@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -158,6 +160,7 @@ fun NotificationCenterScreen(
             confirmButton = { TextButton(onClick = { accountPickerFor = null }) { Text("إغلاق") } }
         )
     }
+
 
     Column(
         modifier = Modifier
@@ -339,7 +342,7 @@ fun NotificationCenterScreen(
                 items(visible, key = { it.id }) { item ->
                     val status = item.statusEnum()
                     val currentAccountId = selectedAccounts[item.id]
-                        ?: item.accountId.takeIf { it.isNotBlank() }
+                        ?: item.accountId.takeIf { accId -> accId.isNotBlank() && accounts.any { it.id == accId } }
                         ?: accounts.firstOrNull { acc ->
                             acc.name.contains(item.providerName.substringBefore(" "), ignoreCase = true) ||
                                 item.providerName.contains(acc.provider, ignoreCase = true)
@@ -495,9 +498,11 @@ fun NotificationCenterScreen(
 @Composable
 fun NotificationSourcesScreen(
     sources: List<WalletSource>,
+    accounts: List<FinancialAccount>,
     captureEnabled: Boolean,
     onToggleCapture: (Boolean) -> Unit,
     onAddSource: (WalletSource) -> Unit,
+    onUpdateSource: (WalletSource) -> Unit,
     onRemoveSource: (String) -> Unit,
     onToggleSource: (String, Boolean) -> Unit,
     onBack: () -> Unit
@@ -506,6 +511,7 @@ fun NotificationSourcesScreen(
     val semantic = LocalTawfeerColors.current
     var showCustomDialog by remember { mutableStateOf(false) }
     var searchApps by remember { mutableStateOf("") }
+    var editingSource by remember { mutableStateOf<WalletSource?>(null) }
 
     val installedApps by produceState(initialValue = emptyList<Pair<String, String>>()) {
         value = withContext(Dispatchers.IO) {
@@ -578,6 +584,76 @@ fun NotificationSourcesScreen(
         )
     }
 
+    val dialogSource = editingSource
+    if (dialogSource != null) {
+        var linkedAccountId by remember(dialogSource.id) { mutableStateOf(dialogSource.linkedAccountId) }
+        var autoPost by remember(dialogSource.id) { mutableStateOf(dialogSource.autoPost) }
+        AlertDialog(
+            onDismissRequest = { editingSource = null },
+            title = { Text("ربط «${dialogSource.displayName}» بحساب", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "اختر المحفظة أو الحساب الذي تُسجَّل عليه عمليات هذا التطبيق. عند تفعيل «تسجيل تلقائي» تُضاف العملية مباشرة إلى الدفتر عند وصول الإشعار، وإلا تبقى بانتظار موافقتك.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 240.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = linkedAccountId.isBlank(),
+                            onClick = { linkedAccountId = ""; autoPost = false },
+                            label = { Text("بلا ربط (مراجعة يدوية)") }
+                        )
+                        accounts.forEach { account ->
+                            FilterChip(
+                                selected = linkedAccountId == account.id,
+                                onClick = { linkedAccountId = account.id },
+                                label = { Text("${account.name} • ${account.currency}") }
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("تسجيل تلقائي دون مراجعة", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "يُطبَّق فقط على الإشعارات المالية القادمة من هذا المصدر.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = autoPost,
+                            onCheckedChange = { autoPost = it },
+                            enabled = linkedAccountId.isNotBlank()
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateSource(
+                            dialogSource.copy(
+                                linkedAccountId = linkedAccountId,
+                                autoPost = autoPost && linkedAccountId.isNotBlank()
+                            )
+                        )
+                        editingSource = null
+                    }
+                ) { Text("حفظ الربط") }
+            },
+            dismissButton = { TextButton(onClick = { editingSource = null }) { Text("إلغاء") } }
+        )
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -686,6 +762,28 @@ fun NotificationSourcesScreen(
                                 IconButton(onClick = { onRemoveSource(source.id) }) {
                                     Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف المصدر")
                                 }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 10.dp, bottom = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val linkedName = accounts.firstOrNull { it.id == source.linkedAccountId }?.name
+                            Text(
+                                when {
+                                    linkedName != null && source.autoPost -> "تسجيل تلقائي إلى: $linkedName"
+                                    linkedName != null -> "الحساب المقترح: $linkedName"
+                                    else -> "بلا حساب مرتبط — راجع الإشعارات يدوياً"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (source.autoPost) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(onClick = { editingSource = source }) {
+                                Text("تحديد الحساب")
                             }
                         }
                     }

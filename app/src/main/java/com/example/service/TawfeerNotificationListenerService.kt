@@ -6,9 +6,14 @@ import android.service.notification.StatusBarNotification
 import android.util.Log
 import com.example.data.local.NotificationInboxStore
 import com.example.data.local.NotificationSettingsStore
+import com.example.data.model.FinancialTransaction
+import com.example.data.model.NotificationReviewStatus
 import com.example.data.model.StoredNotification
 import com.example.data.model.TransactionSource
 import com.example.data.model.TransactionType
+import com.example.data.firebase.TawfeerRepository
+import com.example.data.prefs.TawfeerPreferences
+import com.example.domain.money.MoneyMath
 import com.example.notifications.TawfeerNotificationPublisher
 import com.example.parser.BankSmsParserEngine
 import com.example.parser.NotificationCapturePolicy
@@ -18,6 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -106,8 +112,13 @@ class TawfeerNotificationListenerService : NotificationListenerService() {
                     else TransactionType.EXPENSE
                 } else parsed.type
 
+                val matchedSource = decision.matchedSource
+                val linkedAccountId = matchedSource?.linkedAccountId.orEmpty()
+                val autoPost = matchedSource?.autoPost == true && linkedAccountId.isNotBlank()
+
                 val item = StoredNotification(
                     id = "${pkg}_${sbn.postTime}_${parsed.amount.toLong()}",
+                    accountId = linkedAccountId,
                     packageName = pkg,
                     appLabel = appLabel,
                     title = title,
@@ -124,12 +135,64 @@ class TawfeerNotificationListenerService : NotificationListenerService() {
 
                 val added = inboxStore.addIfNew(item)
                 if (added) {
-                    TawfeerNotificationPublisher.publishCaptured(applicationContext, item)
-                    Log.d(TAG, "Captured financial notification from $pkg: ${parsed.amount} ${parsed.currency}")
+                    val posted = if (autoPost) {
+                        autoPostNotification(item, linkedAccountId)
+                    } else false
+                    TawfeerNotificationPublisher.publishCaptured(
+                        context = applicationContext,
+                        item = item,
+                        autoPosted = posted
+                    )
+                    Log.d(
+                        TAG,
+                        "Captured financial notification from $pkg: ${parsed.amount} ${parsed.currency} " +
+                            "autoPosted=$posted account=$linkedAccountId"
+                    )
                 }
             }.onFailure { error ->
                 Log.w(TAG, "Failed to process notification from $pkg", error)
             }
+        }
+    }
+
+    /**
+     * تسجيل تلقائي لعملية من مصدر ربطه المستخدم بحساب وفعّل له «تسجيل تلقائي».
+     * عند أي فشل يبقى الإشعار في «بانتظار المراجعة» حتى يعتمده المستخدم يدوياً.
+     */
+    private suspend fun autoPostNotification(item: StoredNotification, accountId: String): Boolean {
+        if (accountId.isBlank() || Firebase.auth.currentUser == null) return false
+        return runCatching {
+            val prefs = TawfeerPreferences(applicationContext)
+            val rates = prefs.exchangeRates.first()
+            val displayCurrency = prefs.displayCurrency.first()
+            val repository = TawfeerRepository(applicationContext)
+            val tx = FinancialTransaction(
+                accountId = accountId,
+                type = item.type,
+                amount = item.amount,
+                amountMinor = MoneyMath.doubleToMinorUnits(item.amount, item.currency),
+                currency = item.currency,
+                category = item.category,
+                merchant = item.merchant,
+                note = item.body.take(200),
+                source = TransactionSource.AUTO_NOTIFICATION.name,
+                providerName = item.providerName,
+                idempotencyKey = "notif_${item.id}",
+                occurredAtMillis = item.postedAtMillis
+            )
+            repository.postLedgerTransaction(tx, rates, displayCurrency)
+                .onSuccess { transactionId ->
+                    inboxStore.updateStatus(
+                        id = item.id,
+                        status = NotificationReviewStatus.APPROVED,
+                        accountId = accountId,
+                        transactionId = transactionId
+                    )
+                }
+                .isSuccess
+        }.getOrElse { error ->
+            Log.w(TAG, "Auto-post failed for ${item.id}", error)
+            false
         }
     }
 

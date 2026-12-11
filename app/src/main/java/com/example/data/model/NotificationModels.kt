@@ -115,7 +115,11 @@ data class WalletSource(
     val packageName: String = "",
     val displayName: String = "",
     val keywords: String = "",
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    /** الحساب/المحفظة التي تُسجَّل عليها عمليات هذا المصدر تلقائياً. */
+    val linkedAccountId: String = "",
+    /** عند التفعيل: تُسجَّل العملية مباشرة في الدفتر دون انتظار مراجعة يدوية. */
+    val autoPost: Boolean = false
 ) {
     fun keywordList(): List<String> = keywords
         .split(',', '،', '|')
@@ -128,6 +132,8 @@ data class WalletSource(
         put("displayName", displayName)
         put("keywords", keywords)
         put("enabled", enabled)
+        put("linkedAccountId", linkedAccountId)
+        put("autoPost", autoPost)
     }
 
     companion object {
@@ -136,7 +142,9 @@ data class WalletSource(
             packageName = json.optString("packageName"),
             displayName = json.optString("displayName"),
             keywords = json.optString("keywords"),
-            enabled = json.optBoolean("enabled", true)
+            enabled = json.optBoolean("enabled", true),
+            linkedAccountId = json.optString("linkedAccountId"),
+            autoPost = json.optBoolean("autoPost", false)
         )
 
         fun listFromJson(raw: String?): List<WalletSource> {

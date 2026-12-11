@@ -259,6 +259,13 @@ class TawfeerViewModel(
         }
     }
 
+    fun updateWalletSource(source: WalletSource) {
+        viewModelScope.launch {
+            notificationSettings.upsertSource(source)
+            _statusBanner.value = "تم تحديث إعدادات المصدر: ${source.displayName}"
+        }
+    }
+
     fun removeWalletSource(sourceId: String) {
         viewModelScope.launch { notificationSettings.removeSource(sourceId) }
     }
@@ -352,6 +359,14 @@ class TawfeerViewModel(
 
     fun suggestAccountForNotification(item: StoredNotification): String {
         val accounts = (accountsState.value as? UiState.Success)?.data.orEmpty()
+        val linked = walletSources.value.firstOrNull { source ->
+            source.linkedAccountId.isNotBlank() &&
+                (source.packageName.equals(item.packageName, ignoreCase = true) ||
+                    item.appLabel.equals(source.displayName, ignoreCase = true))
+        }?.linkedAccountId
+        if (!linked.isNullOrBlank() && accounts.any { it.id == linked }) return linked
+
+        if (item.accountId.isNotBlank() && accounts.any { it.id == item.accountId }) return item.accountId
         val provider = item.providerName.substringBefore(" ").trim()
         return accounts.firstOrNull {
             it.name.contains(provider, ignoreCase = true) ||
