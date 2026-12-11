@@ -273,9 +273,9 @@ fun SettingsScreen(
         item {
             TawfeerCard {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("الهوية البصرية والألوان المصرفية", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("الهوية البصرية الموحدة", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        "اختر لوحة الألوان التي تناسبك. يمكن تعديل كل الألوان من ملف واحد: ui/theme/BrandPalette.kt",
+                        "هوية Monochromatic Cool باردة وموحدة للوضعين الفاتح والداكن. كل الألوان تُعدَّل من ملف واحد: ui/theme/BrandPalette.kt",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

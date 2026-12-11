@@ -40,12 +40,12 @@ object ExportUtils {
     private const val PAGE_HEIGHT = 842
     private const val MARGIN = 34f
 
-    private const val NAVY = 0xFF0B3B6F.toInt()
-    private const val NAVY_DARK = 0xFF071C33.toInt()
-    private const val GOLD = 0xFFC8A24A.toInt()
-    private const val TEXT = 0xFF0F1B2D.toInt()
-    private const val MUTED = 0xFF4A5B70.toInt()
-    private const val LIGHT_ROW = 0xFFF4F7FB.toInt()
+    private const val NAVY = 0xFF06141B.toInt()
+    private const val NAVY_DARK = 0xFF11212D.toInt()
+    private const val GOLD = 0xFF9BA8AB.toInt()
+    private const val TEXT = 0xFF06141B.toInt()
+    private const val MUTED = 0xFF4A5C6A.toInt()
+    private const val LIGHT_ROW = 0xFFCCD0CF.toInt()
 
     // ──────────────────────────────────────────────────────────────
     // CSV
