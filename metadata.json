@@ -1,0 +1,6 @@
+{
+  "name": "توفير",
+  "description": "تطبيق توفير لإدارة المصاريف والميزانيات والمحافظ والذكاء الاصطناعي المالي",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

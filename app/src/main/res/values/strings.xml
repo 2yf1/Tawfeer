@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">توفير</string>
+    <string name="notification_listener_label">راصد إشعارات توفير الذكي</string>
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_reports">التقارير</string>
+    <string name="nav_transactions">العمليات</string>
+    <string name="nav_settings">الإعدادات</string>
+    <string name="nav_add">إضافة</string>
+    <string name="sign_in_google">تسجيل الدخول بحساب Google</string>
+    <string name="ask_tawfeer">اسأل توفير</string>
+</resources>

@@ -1,0 +1,314 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated TAWFEER user profile and regional currency preferences",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "countryCode": { "type": "string" },
+        "defaultCurrency": { "type": "string" },
+        "yerRegion": { "type": "string", "enum": ["SANAA", "ADEN"] },
+        "onboardingCompleted": { "type": "boolean" },
+        "biometricEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "countryCode", "defaultCurrency", "yerRegion", "onboardingCompleted", "biometricEnabled", "createdAt", "updatedAt"]
+    },
+    "FinancialAccount": {
+      "title": "FinancialAccount",
+      "description": "Cash, Bank, E-Wallet, Credit Card, Savings, or Custom account with exact minor-unit balance and ledger version",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "type": { "type": "string", "enum": ["CASH", "BANK", "EWALLET", "CREDIT_CARD", "SAVINGS", "CUSTOM"] },
+        "provider": { "type": "string" },
+        "currency": { "type": "string" },
+        "balance": { "type": "number" },
+        "balanceMinor": { "type": "integer" },
+        "openingBalanceMinor": { "type": "integer" },
+        "ledgerVersion": { "type": "integer" },
+        "schemaVersion": { "type": "integer" },
+        "creditLimit": { "type": "number" },
+        "dueDateDay": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "type", "provider", "currency", "balance", "createdAt", "updatedAt"]
+    },
+    "FinancialTransaction": {
+      "title": "FinancialTransaction",
+      "description": "Financial Ledger transaction with minor-unit precision, frozen historical exchange rate, idempotency key, and lifecycle status",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "accountId": { "type": "string" },
+        "targetAccountId": { "type": "string" },
+        "type": { "type": "string", "enum": ["EXPENSE", "PURCHASE", "INCOME", "TRANSFER", "REFUND", "ADJUSTMENT", "DEBT_RECEIVABLE", "DEBT_PAYABLE", "DEBT_PAYMENT"] },
+        "status": { "type": "string", "enum": ["POSTED", "VOIDED", "REFUNDED"] },
+        "amount": { "type": "number" },
+        "amountMinor": { "type": "integer" },
+        "adjustmentSignedMinor": { "type": "integer" },
+        "targetAmountMinor": { "type": "integer" },
+        "targetCurrency": { "type": "string" },
+        "currency": { "type": "string" },
+        "baseCurrencyAtTime": { "type": "string" },
+        "yerRegionAtTime": { "type": "string", "enum": ["SANAA", "ADEN"] },
+        "exchangeRateToBaseScaled": { "type": "integer" },
+        "baseAmountMinorAtTime": { "type": "integer" },
+        "category": { "type": "string" },
+        "subcategory": { "type": "string" },
+        "description": { "type": "string" },
+        "merchant": { "type": "string" },
+        "note": { "type": "string" },
+        "source": { "type": "string", "enum": ["MANUAL", "AUTO_NOTIFICATION", "VOICE", "OCR", "AI_CHAT", "CLIPBOARD"] },
+        "providerName": { "type": "string" },
+        "attachmentRef": { "type": "string" },
+        "syncState": { "type": "string", "enum": ["SYNCED", "PENDING", "FAILED"] },
+        "idempotencyKey": { "type": "string" },
+        "parentTransactionId": { "type": "string" },
+        "revision": { "type": "integer" },
+        "recurring": { "type": "boolean" },
+        "schemaVersion": { "type": "integer" },
+        "occurredAtMillis": { "type": "integer" },
+        "recordedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "accountId", "type", "amount", "currency", "category", "merchant", "note", "source", "providerName", "occurredAtMillis", "createdAt", "updatedAt"]
+    },
+    "LedgerEntry": {
+      "title": "LedgerEntry",
+      "description": "Immutable double-entry accounting line item bound to a transaction and account",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "transactionId": { "type": "string" },
+        "accountId": { "type": "string" },
+        "currency": { "type": "string" },
+        "entryKind": { "type": "string", "enum": ["DEBIT", "CREDIT"] },
+        "signedDeltaMinor": { "type": "integer" },
+        "balanceBeforeMinor": { "type": "integer" },
+        "balanceAfterMinor": { "type": "integer" },
+        "reason": { "type": "string", "enum": ["POST", "TRANSFER_OUT", "TRANSFER_IN", "VOID_REVERSAL", "REFUND", "BALANCE_ADJUSTMENT", "MIGRATION_OPENING"] },
+        "idempotencyKey": { "type": "string" },
+        "migrationBatchId": { "type": "string" },
+        "occurredAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "transactionId", "accountId", "currency", "entryKind", "signedDeltaMinor", "balanceBeforeMinor", "balanceAfterMinor", "reason", "idempotencyKey", "occurredAtMillis", "createdAt"]
+    },
+    "TransactionAuditLog": {
+      "title": "TransactionAuditLog",
+      "description": "Immutable financial audit log capturing create, edit, void, refund, adjustment, and migration actions",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "transactionId": { "type": "string" },
+        "action": { "type": "string", "enum": ["CREATE", "EDIT", "VOID", "REFUND", "ADJUSTMENT", "MIGRATION_V1_TO_V2", "MIGRATION_ROLLBACK"] },
+        "summaryBefore": { "type": "string" },
+        "summaryAfter": { "type": "string" },
+        "reason": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "transactionId", "action", "summaryBefore", "summaryAfter", "reason", "actorUid", "createdAt"]
+    },
+    "IdempotencyLock": {
+      "title": "IdempotencyLock",
+      "description": "Atomic deduplication guard preventing double-posting on retries",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "transactionId": { "type": "string" },
+        "idempotencyKey": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "transactionId", "idempotencyKey", "createdAt"]
+    },
+    "MigrationRecord": {
+      "title": "MigrationRecord",
+      "description": "Tracks schema migration state, pre-migration snapshot balances, and rollback status",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "targetVersion": { "type": "integer" },
+        "status": { "type": "string", "enum": ["PENDING", "IN_PROGRESS", "COMPLETED", "ROLLED_BACK", "FAILED"] },
+        "migrationBatchId": { "type": "string" },
+        "migratedAccountCount": { "type": "integer" },
+        "migratedTxCount": { "type": "integer" },
+        "preBalancesJson": { "type": "string" },
+        "errorMessage": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "targetVersion", "status", "migrationBatchId", "migratedAccountCount", "migratedTxCount", "preBalancesJson", "errorMessage", "createdAt", "updatedAt"]
+    },
+    "Budget": {
+      "title": "Budget",
+      "description": "Category spending budget with alert thresholds",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "category": { "type": "string" },
+        "limitAmount": { "type": "number" },
+        "currency": { "type": "string" },
+        "period": { "type": "string", "enum": ["MONTHLY", "WEEKLY"] },
+        "alert80Sent": { "type": "boolean" },
+        "alert100Sent": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "category", "limitAmount", "currency", "period", "alert80Sent", "alert100Sent", "createdAt", "updatedAt"]
+    },
+    "SavingsGoal": {
+      "title": "SavingsGoal",
+      "description": "Savings vault goal with progress tracking",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "targetAmount": { "type": "number" },
+        "currentAmount": { "type": "number" },
+        "currency": { "type": "string" },
+        "iconName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "targetAmount", "currentAmount", "currency", "iconName", "createdAt", "updatedAt"]
+    },
+    "DebtRecord": {
+      "title": "DebtRecord",
+      "description": "Personal loan or debt lent/borrowed",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "personName": { "type": "string" },
+        "personPhone": { "type": "string" },
+        "direction": { "type": "string", "enum": ["LENT", "BORROWED"] },
+        "amount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "currency": { "type": "string" },
+        "dueDateMillis": { "type": "integer" },
+        "status": { "type": "string", "enum": ["ACTIVE", "SETTLED"] },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "personName", "personPhone", "direction", "amount", "paidAmount", "currency", "status", "note", "createdAt", "updatedAt"]
+    },
+    "JamiyaRecord": {
+      "title": "JamiyaRecord",
+      "description": "Rotating savings association tracker",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "monthlyShare": { "type": "number" },
+        "currency": { "type": "string" },
+        "totalMembers": { "type": "integer" },
+        "myTurnOrder": { "type": "integer" },
+        "paidMonths": { "type": "integer" },
+        "receivedPayout": { "type": "boolean" },
+        "membersList": { "type": "array" },
+        "status": { "type": "string", "enum": ["ACTIVE", "COMPLETED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "monthlyShare", "currency", "totalMembers", "myTurnOrder", "paidMonths", "receivedPayout", "membersList", "status", "createdAt", "updatedAt"]
+    },
+    "PreciousAsset": {
+      "title": "PreciousAsset",
+      "description": "Gold and Silver holdings for net worth and Zakat",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "metalType": { "type": "string", "enum": ["GOLD_24K", "GOLD_21K", "GOLD_18K", "SILVER"] },
+        "grams": { "type": "number" },
+        "purchasePricePerGram": { "type": "number" },
+        "currency": { "type": "string" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "metalType", "grams", "purchasePricePerGram", "currency", "note", "createdAt", "updatedAt"]
+    },
+    "ParserRule": {
+      "title": "ParserRule",
+      "description": "Custom regex rule for bank/e-wallet notification parsing",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "providerName": { "type": "string" },
+        "countryCode": { "type": "string" },
+        "packageName": { "type": "string" },
+        "regexPattern": { "type": "string" },
+        "defaultType": { "type": "string", "enum": ["EXPENSE", "INCOME", "TRANSFER", "AUTO"] },
+        "defaultCurrency": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "providerName", "countryCode", "packageName", "regexPattern", "defaultType", "defaultCurrency", "enabled", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile and currency/region settings"
+    },
+    "/users/{userId}/accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/FinancialAccount" },
+      "description": "User financial accounts and wallets"
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/FinancialTransaction" },
+      "description": "User financial ledger transactions"
+    },
+    "/users/{userId}/ledger_entries/{entryId}": {
+      "schema": { "$ref": "#/entities/LedgerEntry" },
+      "description": "Immutable double-entry accounting postings"
+    },
+    "/users/{userId}/transaction_audit_logs/{auditId}": {
+      "schema": { "$ref": "#/entities/TransactionAuditLog" },
+      "description": "Immutable transaction edit/void/refund/migration audit trail"
+    },
+    "/users/{userId}/idempotency_locks/{lockId}": {
+      "schema": { "$ref": "#/entities/IdempotencyLock" },
+      "description": "Atomic deduplication guard for financial postings"
+    },
+    "/users/{userId}/migrations/{migrationId}": {
+      "schema": { "$ref": "#/entities/MigrationRecord" },
+      "description": "Schema migration checkpoints and rollback state"
+    },
+    "/users/{userId}/budgets/{budgetId}": {
+      "schema": { "$ref": "#/entities/Budget" },
+      "description": "User category budgets"
+    },
+    "/users/{userId}/goals/{goalId}": {
+      "schema": { "$ref": "#/entities/SavingsGoal" },
+      "description": "User savings goals"
+    },
+    "/users/{userId}/debts/{debtId}": {
+      "schema": { "$ref": "#/entities/DebtRecord" },
+      "description": "User debts and loans"
+    },
+    "/users/{userId}/jamiyas/{jamiyaId}": {
+      "schema": { "$ref": "#/entities/JamiyaRecord" },
+      "description": "User Jam'iya rotation groups"
+    },
+    "/users/{userId}/assets/{assetId}": {
+      "schema": { "$ref": "#/entities/PreciousAsset" },
+      "description": "User precious metals holdings"
+    },
+    "/users/{userId}/custom_parsers/{parserId}": {
+      "schema": { "$ref": "#/entities/ParserRule" },
+      "description": "User custom bank/wallet regex parser rules"
+    }
+  }
+}
