@@ -35,15 +35,16 @@ import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.exitTransition
-import androidx.navigation.compose.enterTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.navigation.compose.rememberNavController
-import androidx.compose.animation.* as anim
 import com.example.data.firebase.TawfeerAiService
 import com.example.data.firebase.TawfeerRepository
 import com.example.data.firebase.authStateFlow
 import com.example.data.firebase.attemptAutoSignIn
-import com.example.data.firebase.sendEmailVerification
 import com.example.data.firebase.signOutUser
 import com.example.data.model.FinancialTransaction
 import com.example.data.prefs.TawfeerPreferences
@@ -109,7 +110,6 @@ class MainActivity : FragmentActivity() {
             val currentUser by remember { Firebase.auth.authStateFlow() }
                 .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
             var showProfileCompletion by rememberSaveable { mutableStateOf(false) }
-                .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
 
             var isUnlocked by rememberSaveable { mutableStateOf(false) }
 

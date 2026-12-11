@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CurrencyExchange
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -73,6 +74,7 @@ import com.example.ui.theme.LocalTawfeerColors
 import com.example.ui.viewmodel.UiState
 import androidx.fragment.app.FragmentActivity
 import com.example.security.BiometricHelper
+import com.example.utils.CurrencyUtils
 
 @Composable
 fun AccountsScreen(
